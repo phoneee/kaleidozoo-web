@@ -98,6 +98,7 @@
   }
   const idea = {
     id: 'drum',
+    parts: { sound },
     name: 'Drum skins',
     born: 'How a drum of this very shape would sound',
     dice: true,

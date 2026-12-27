@@ -171,7 +171,7 @@
         for (const sign of [-1, 1]) {
           const petal = Array.from({ length: 24 }, (_, i) => {
             const t = (i * PI) / 12;
-            return point(PI / 4 + 0.36 * cos(t), 0.5 + sign * (w * 0.29 + 0.058 * (1 - cos(2 * t))) + 0.05 * sin(t));
+            return point(PI / 4 + 0.36 * cos(t), 0.5 + sign * (w * 0.27 + 0.043 * (1 - cos(2 * t))) + 0.033 * sin(t));
           });
           items.push({ P: [petal], c: ink === 1 ? 3 : 4 });
         }
