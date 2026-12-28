@@ -96,6 +96,18 @@
         } // a little past the edge, so that the lines reach it
     return { u, w, h, st, x0: x(0), y0: y(0) };
   }
+  // a moving picture asks for the same two sounds again and again
+  const ears = new WeakMap();
+  function heard(R, ...a) {
+    const L = ears.get(R) || new Map(),
+      key = a.join();
+    ears.set(R, L);
+    if (!L.has(key)) {
+      if (L.size > 1) L.delete(L.keys().next().value);
+      L.set(key, sound(R, ...a));
+    }
+    return L.get(key);
+  }
   const idea = {
     id: 'drum',
     parts: { sound },
@@ -115,25 +127,38 @@
       { k: 'w', label: 'Weight', a: 0, b: 1, step: 0.01, d: 0.4 },
       { k: 'pure', label: 'Purity', a: 0, b: 1, step: 0.01, d: 0.5 },
     ],
+    live: 'Let it sound',
     gen(q, R, look) {
       const p = q.p,
         wave = R.page ? p.size : min(p.size, max(12, (G.girth(R) * 1.5 * p.size) / 54)),
-        F = sound(R, wave, q.seed, round((look.quick ? 60 : 240) + 700 * p.pure)),
-        cut = f =>
-          G.trace(Float32Array.from(F.u, f), F.w, F.h, 0, F.x0, F.y0, F.st)
+        F = heard(R, wave, q.seed, round((look.quick && look.t == null ? 60 : 240) + 700 * p.pure)),
+        cut = (f, u) =>
+          G.trace(Float32Array.from(u, f), F.w, F.h, 0, F.x0, F.y0, F.st)
             .filter(P => P.length > 4)
             .map(P => G.ease(P, 1)),
-        items = [];
-      if (q.k == 'sand') {
-        const t = 0.1 + 0.55 * p.w;
-        items.push({ P: cut(v => t - abs(v) * 1.1), c: 1 });
-      } else if (q.k == 'push') {
-        items.push({ P: cut(v => v - 0.55 * (1 - p.w)), c: 1 }, { P: cut(v => -v - 0.55 * (1 - p.w)), c: 2 });
-      } else
-        for (let i = 0; i < 6; i++)
-          items.push({ P: cut(v => abs(v) - 0.15 - i * (0.62 - 0.3 * p.w)), c: i % 2 ? 0 : 1 + i / 2 });
+        // loud: how high the skin swings, from 0 to 1 while the picture appears
+        figures = (u, loud = 1) => {
+          const items = [];
+          if (q.k == 'sand') {
+            const t = (0.1 + 0.55 * p.w) * loud;
+            items.push({ P: cut(v => t - abs(v) * 1.1, u), c: 1 });
+          } else if (q.k == 'push') {
+            const t = 0.55 * (1 - p.w);
+            items.push({ P: cut(v => v * loud - t, u), c: 1 }, { P: cut(v => -v * loud - t, u), c: 2 });
+          } else
+            for (let i = 0; i < 6; i++)
+              items.push({ P: cut(v => abs(v) * loud - 0.15 - i * (0.62 - 0.3 * p.w), u), c: i % 2 ? 0 : 1 + i / 2 });
+          return items.filter(i => i.P.length);
+        };
+      let u = F.u;
+      if (look.t != null) {
+        // a second sound of the same pitch takes over and gives back
+        const v = heard(R, wave, q.seed + 1, round(240 + 700 * p.pure)).u,
+          a = 2 * PI * look.t;
+        u = u.map((x, i) => x * Math.cos(a) + v[i] * Math.sin(a));
+      }
       return {
-        layers: [{ items: items.filter(i => i.P.length) }],
+        layers: [{ items: figures(u), play: e => figures(u, 1 - (1 - e) ** 2) }],
         clip: true,
         rule: [],
         facts: [['Wave', `${round(wave)} units`]],

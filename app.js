@@ -5641,7 +5641,7 @@ ${i == 'draw' ? '' : '<section><button type="button" data-do="reset">Back to the
     $('start').hidden = false;
     for (const e of bars()) e.inert = true;
     $('start').scrollTop = 0;
-    if (!first) ($('wall').firstChild || $('open')).focus({ preventScroll: true });
+    if (!first) ($('wall').querySelector('button') || $('open')).focus({ preventScroll: true });
   }
   $('towork').onclick = () => $('undoing').scrollIntoView({ behavior: calm ? 'auto' : 'smooth' });
   function leave() {

@@ -2710,8 +2710,14 @@
     }
     return z;
   }
-  function paintLayer(c, l, R, pal, u, lend) {
-    // u: how far it has grown, 0 to 1; lend(w, h): an empty canvas
+  // Any drawing can appear in another order than its own: from the middle, from the top, or here and there.
+  const WAYS = {
+    bloom: (x, y, R, m) => hypot(x - m[0], y - m[1]) / (N.reach(R) || 1),
+    sweep: (x, y, R) => (y - R.box[1]) / (R.box[3] - R.box[1] || 1),
+    spark: (x, y) => abs(sin(x * 12.9898 + y * 78.233) * 43758.5453) % 1,
+  };
+  function paintLayer(c, l, R, pal, u, lend, way) {
+    // u: how far it has grown, 0 to 1; lend(w, h): an empty canvas; way: a name in WAYS
     c.lineJoin = 'round';
     if (l.plan || l.art) {
       // art: a picture that paints itself, { paint(c, u), svg(ground) }
@@ -2752,7 +2758,13 @@
       c.restore();
       return;
     }
-    if (l.stages && u < 1) {
+    way = u < 1 && WAYS[way];
+    if (l.play && u < 1 && !way) {
+      // a pattern that knows how it came to be: play(u) gives its figures at that moment
+      for (const r of runs(l.play(u), true)) lay(c, r, pal, l.tight);
+      return;
+    }
+    if (l.stages && u < 1 && !way) {
       const n = l.stages.length,
         i = min(n - 1, floor(u * n)),
         I = (l.done_ && l.done_[i]) || ((l.done_ = l.done_ || [])[i] = runs(l.stages[i](), true));
@@ -2777,7 +2789,7 @@
       const mx = (b[0] + b[2]) / 2,
         my = (b[1] + b[3]) / 2;
       for (const [x, y, o] of L) {
-        const g = u >= 1 ? 1 : rise(grown(o, u));
+        const g = u >= 1 ? 1 : rise(grown(way ? way(x, y, R, [0, 0]) : o, u));
         if (g <= 0) continue;
         c.save();
         c.translate(x + mx, y + my);
@@ -2799,7 +2811,7 @@
         mx = (I[0] + I[2]) / 2,
         my = (I[1] + I[3]) / 2,
         one = ([x, y, o, i, j], f) => {
-          const e = u >= 1 ? 1 : rise(grown(o, u));
+          const e = u >= 1 ? 1 : rise(grown(way ? way(x, y, R, [0, 0]) : o, u));
           if (e <= 0) return;
           c.save();
           c.translate(x, y);
@@ -2824,9 +2836,13 @@
       for (const r of l.runs || (l.runs = runs(l.items))) lay(c, r, pal, l.tight);
       return;
     }
-    for (const i of l.items) {
+    const mid = way && N.mids(R);
+    for (const [n, i] of l.items.entries()) {
       if (i.skin) continue;
-      const e = l.one ? clamp((u - i.o * 0.96) * l.items.length, 0, 1) : grown(i.o, u);
+      // a figure without a place of its own comes in the order in which it was drawn
+      const p = way && (i.P ? i.m || (i.m = middleOf(i)) : i.L[i.L.length >> 1]),
+        o = way ? way(p[0], p[1], R, mid) : (i.o ?? (0.97 * n) / l.items.length),
+        e = l.one && !way ? clamp((u - o * 0.96) * l.items.length, 0, 1) : grown(o, u);
       if (e <= 0) continue;
       const col = colAt(pal, i.c);
       if (i.P) {
@@ -2928,7 +2944,7 @@
             yield ++done / total;
           }
         } else {
-          paintLayer(c, l, p.R, p.pal, o.u == null ? 1 : o.u, o.lend);
+          paintLayer(c, l, p.R, p.pal, o.u == null ? 1 : o.u, o.lend, o.way);
           if (sliced) yield ++done / total;
         }
         if (l.within) c.restore();

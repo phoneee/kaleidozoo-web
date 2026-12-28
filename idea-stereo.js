@@ -94,7 +94,7 @@
   const maskMode = q => q.k === 'photo' && q.p.channel === 'alpha';
   const hasBackdrop = q => !/^(waves|bowl)$/.test(q.k);
   // A normal opaque photograph has no silhouette. Use its lightness in the
-  // same fitted frame, keeping the selected backdrop and Shape alpha.
+  // same fitted frame, keeping the selected backdrop and fade.
   const opaquePhoto = I => I.F[3].every(a => a === 1) && I.F[0].some(l => l !== I.F[0][0]);
   function scene(q, R, box, t, album) {
     // everything that can be hidden, as one function of the place
@@ -560,7 +560,7 @@
   const LINES = [
       ['strings', 'Strings'],
       ['weave', 'Woven lines'],
-      ['ripples', 'Ripples'],
+      ['ripples', 'Ripple lines'],
       ['topo', 'Map lines'],
       ['rings', 'Rings'],
       ['net', 'Net'],
@@ -569,6 +569,19 @@
     ],
     isLine = t => LINES.some(l => l[0] == t),
     CLOTH = (W_.CLASSIC || []).filter(c => abs(c[3](100)[0][1]) < 1e-6).map(c => [c[0], c[1]]);
+  // A word would shrink to dust. Take it apart into letters: what stands
+  // over or under another, like a Thai vowel, stays with it.
+  function pieces(rings) {
+    const all = [];
+    for (const [a, b, P] of rings.map(P => { const b = G.boxOf([P]); return [b[0], b[2], P]; }).sort((x, y) => x[0] - y[0])) {
+      const last = all[all.length - 1];
+      if (last && a < last.end - 0.3 * min(b - a, last.end - last.start)) {
+        last.L.push(P);
+        last.end = max(last.end, b);
+      } else all.push({ start: a, end: b, L: [P] });
+    }
+    return all.map(p => p.L);
+  }
   function sheetStrip(q, R, far, H, k, pal, seed) {
     // a strip as wide as one repeat, drawn on a canvas; whatever leaves on one side comes in on the other
     const p = q.p,
@@ -612,11 +625,13 @@
         const F = FG.find(f => f.id == p.mini);
         let L;
         if (F) L = [Array.from({ length: F.P.length / 2 }, (_, i) => [F.P[2 * i], F.P[2 * i + 1]])];
-        else if (!R.page) L = R.rings;
+        else if (!R.page) L = null;
         else L = [Array.from({ length: 24 }, (_, i) => [cos((i / 24) * TAU), sin((i / 24) * TAU)])];
-        const b = G.boxOf(L),
-          e = 1 / max(b[2] - b[0], b[3] - b[1]);
-        S = L.map(P => P.map(w => [(w[0] - (b[0] + b[2]) / 2) * e, (w[1] - (b[1] + b[3]) / 2) * e]));
+        S = (L ? [L] : pieces(R.rings)).map(L => {
+          const b = G.boxOf(L),
+            e = 1 / max(b[2] - b[0], b[3] - b[1]);
+          return L.map(P => P.map(w => [(w[0] - (b[0] + b[2]) / 2) * e, (w[1] - (b[1] + b[3]) / 2) * e]));
+        });
       }
       const word = letters(p.txt || 'A'),
         s = max(6, p.grain * k * (S ? 5.4 : 4.4)),
@@ -650,7 +665,7 @@
           x.fillStyle = ink(d);
           if (S) {
             x.beginPath();
-            for (const P of S) {
+            for (const P of S[mod(i, S.length)]) {
               P.forEach((w, i) => (i ? x.lineTo(w[0], w[1]) : x.moveTo(w[0], w[1])));
               x.closePath();
             }
@@ -707,7 +722,7 @@
     ],
     knobs: [
       { k: 'deep', label: 'Depth', a: 0.1, b: 1, step: 0.01, d: 0.7 },
-      { k: 'alpha', label: 'Shape alpha', a: 0, b: 1, step: 0.01, d: 1 },
+      { k: 'alpha', label: 'Fade into the background', a: 0, b: 1, step: 0.01, d: 1 },
       { k: 'rep', label: 'Repeats across', a: 5, b: 14, step: 1, d: 8 },
       { k: 'grain', label: 'Grain', a: 1.5, b: 12, step: 0.5, d: 3 },
     ],
@@ -812,7 +827,7 @@
       { k: 'pen', label: 'Pen', a: 0.4, b: 3, step: 0.05, d: 1, shown: true, when: q => isLine(q.p.tex) },
       {
         k: 'move',
-        label: 'Moves (press play, or save a video)',
+        label: 'Press play, or save a video',
         d: 'still',
         list: [
           ['still', 'Still'],
@@ -821,11 +836,21 @@
           ['waves', 'Waves run behind'],
           ['drift', 'The pattern drifts'],
         ],
+        // no button that would do nothing
+        can: (q, v) => v == 'still' || idea.moves({ ...q, p: { ...q.p, move: v } }),
         shown: true,
       },
       { k: 'inv', label: 'Inside out', ck: 1, d: false },
       { k: 'cross', label: 'For crossed eyes', ck: 1, d: false },
       { k: 'help', label: 'Two dots to help the eyes', ck: 1, d: true },
+    ],
+    // The controls under a heading each. A knob that is not named here goes into More.
+    sections: q => [
+      ['What is hidden', ['thing', 'big', 'about', 'nod', 'channel', 'soft', 'steps']],
+      // on a flat background fading does the same as less depth
+      ['Near and far', ['deep', 'back', ...(q.p.alpha != 1 || (q.p.back != 'flat' && hasBackdrop(q)) ? ['alpha'] : [])]],
+      ['The pattern on top', ['tex', 'mini', 'layout', 'txt', 'cloth', 'rep', 'grain', 'pen']],
+      ['Movement', ['move']],
     ],
     moves: q =>
       q.p.move == 'turn'
@@ -838,8 +863,13 @@
         b = R.box,
         mx = R.page ? 0 : max(70, (b[2] - b[0]) * 0.2),
         my = R.page ? 0 : max(46, (b[3] - b[1]) * 0.12),
+        pic = p.tex == 'pic' && idea.album && idea.album.get(q.texture || q.img),
+        // the worker has no picture, only its proportions
+        aspect = p.tex == 'pic' && p.layout === 'once' && (pic ? pic.canvas.width / pic.canvas.height : look?.aspect),
         box = R.page
-          ? b
+          ? aspect
+            ? fitted(b, aspect)
+            : b
           : (() => {
               // never taller than wide by much, and room for one repeat beside the shape
               const w = max(b[2] - b[0] + 2 * mx, (b[3] - b[1] + 2 * my) * 0.9),
@@ -875,7 +905,6 @@
           k: ((look && look.fine) || (look && look.quick ? 760 : 1680)) / max(wide, box[3] - box[1]),
         };
       let S = look?.depthMap || null;
-      const pic = p.tex == 'pic' && idea.album && idea.album.get(q.texture || q.img);
       const pixels = pal => {
           S = S || solve(depth || scene(q, R, box, t, idea.album), box, o);
           if (look?.solveOnly) return S;
@@ -885,12 +914,12 @@
           const canvas_ = !pic && /^(mini|txt|cloth)$/.test(p.tex) && typeof document != 'undefined',
             off = round(slide * far);
           if (pic && p.layout === 'once') {
-            singlePrint(D, pic, S, off, p.grain, q.seed);
+            engraved(D, pic, S, off, p.grain, q.seed);
           } else if (pic || canvas_) {
             const I = pic ? strips(pic, far, H, pal, q.seed, k, p.grain) : sheetStrip(q, R, far, H, k, pal, q.seed);
             for (let i = 0, j = 0; j < H; j++)
               for (let x = 0; x < W; x++, i++) {
-                const e = 4 * (mod(j, I.height) * far + ((u[i] + off) % far));
+                const e = 4 * (mod(j, I.height) * far + (((pic ? settled(u, i, W) : u[i]) + off) % far));
                 D[4 * i] = I.data[e];
                 D[4 * i + 1] = I.data[e + 1];
                 D[4 * i + 2] = I.data[e + 2];
@@ -969,7 +998,7 @@
         clip: true,
         R: sheet,
         risen: true,
-        room: R.page ? null : box,
+        room: R.page && !aspect ? null : box,
         rule:
           q.k == 'thing' || q.k == 'photo'
             ? look?.contours || hidden(depth, box)
@@ -1086,16 +1115,16 @@
       q.p.cross
         ? 'When you cross your eyes, a longer repeat brings the surface closer.'
         : 'Each eye sees the same pattern a little shifted. Where the repeat is shorter, the surface seems nearer. The shape is never drawn: only the distances know it.',
-      ...(hasBackdrop(q)
-        ? ['Shape alpha blends the hidden relief into its background. At zero, only the background remains.']
+      ...(hasBackdrop(q) && q.p.back != 'flat'
+        ? ['Fade into the background sinks the hidden shape. At zero, only the background remains.']
         : []),
       ...(q.p.tex === 'pic' && q.p.layout === 'once'
-        ? ['The painting appears once. The same light and dark strokes repeat, closer together where the hidden shape rises.']
+        ? ['The painting appears once. The same engraved lines repeat, closer together where the hidden shape rises.']
         : []),
       ...TEXTURES.filter(([id]) => id === q.p.tex).map(([, , lesson]) => lesson),
       'Not everyone can see these. Show what is hidden gives it away.',
     ],
-    parts: { solve, relief, scene, MU, opaquePhoto },
+    parts: { solve, relief, scene, MU, opaquePhoto, burin, fitted, pieces },
   };
   const letters = t => {
     // what a reader calls one letter: in Thai a consonant keeps its vowel and its tone mark
@@ -1116,68 +1145,114 @@
       for (let i = 0; i < w; i++) F[j * w + i] = depth(box[0] + i / k, box[1] + j / k) * 5 + 0.5001;
     return PA.contours(F, w, h).map(l => ({ L: l.P.map(v => [box[0] + v[0] / k, box[1] + v[1] / k]) }));
   }
-  // Keep the artwork in page coordinates. Only the shading uses the solver's
-  // correspondence map, so matching details still follow the relief.
-  function singlePrint(D, pic, S, offset, grain, seed) {
+  // the largest sheet of the picture's own proportions
+  function fitted(b, aspect) {
+    const w = min(b[2] - b[0], (b[3] - b[1]) * aspect) / 2,
+      x = (b[0] + b[2]) / 2,
+      y = (b[1] + b[3]) / 2;
+    return [x - w, y - w / aspect, x + w, y + w / aspect];
+  }
+  // The lines of one repeat, as an engraver cuts them: long and wandering, no two alike.
+  // -> a function (column, row) -> distance to the nearest line, in half gaps: 0 on the line, 1 between two
+  function burin(far, pitch, seed) {
+    const m = max(4, round(far / pitch)),
+      gap = far / m,
+      T = Array.from({ length: m }, (_, i) => [0, 1, 2, 3].map(t => hash(i, t, seed) * TAU)),
+      row = new Float32Array(m);
+    let at = -1;
+    return (a, y) => {
+      if (y !== at) {
+        at = y;
+        const v = y / gap;
+        for (let i = 0; i < m; i++) {
+          const h = T[i];
+          row[i] = gap * (i + 0.44 * sin(h[0]) + 0.4 * sin(v * 0.55 + h[1]) + 0.26 * sin(v * 1.3 + h[2]));
+        }
+      }
+      const x = mod(a + SLANT * y, far),
+        i = floor(x / gap);
+      let l = -Infinity, r = Infinity;
+      for (let n = i - 2; n <= i + 3; n++) {
+        const c = row[mod(n, m)] + far * floor(n / m);
+        if (c <= x) l = max(l, c);
+        else r = min(r, c);
+      }
+      return (2 * min(x - l, r - x)) / (r - l);
+    };
+  }
+  const SLANT = 0.35;
+  // Keep the artwork where it is on the page. Only the lines cut into it follow the
+  // relief. They are cut deep only where the two eyes meet very different tones.
+  function engraved(D, pic, S, offset, grain, seed) {
     const { W, H, k, u, far } = S,
-      src = pic.canvas;
-    const canvas = document.createElement('canvas');
+      src = pic.canvas,
+      canvas = document.createElement('canvas');
     canvas.width = W;
     canvas.height = H;
-    const ctx = canvas.getContext('2d');
-    const scale = min(W / src.width, H / src.height);
-    const w = src.width * scale, h = src.height * scale;
-    ctx.fillStyle = '#25232a';
-    ctx.fillRect(0, 0, W, H);
+    const ctx = canvas.getContext('2d'),
+      scale = max(W / src.width, H / src.height),
+      w = src.width * scale,
+      h = src.height * scale;
     ctx.drawImage(src, (W - w) / 2, (H - h) / 2, w, h);
-    const art = ctx.getImageData(0, 0, W, H).data;
-    const size = max(1, round(k * grain));
-    // One column in the solver can link many different colours in the painting.
-    // Measure their brightness range, sharing the exposure but keeping local colour.
-    const low = new Uint8Array(far),
+    const art = ctx.getImageData(0, 0, W, H).data,
+      line = burin(far, 2.6 * k * grain, seed),
+      gap = new Float32Array(far),
+      low = new Uint8Array(far),
       high = new Uint8Array(far),
       light = j => (art[j] + 2 * art[j + 1] + art[j + 2]) >> 2;
     for (let y = 0; y < H; y++) {
+      for (let a = 0; a < far; a++) gap[a] = line((a + offset) % far, y);
+      // One column of the texture can stand for very different tones of the picture.
       low.fill(255);
       high.fill(0);
       const start = y * W;
       for (let i = start; i < start + W; i++) {
-        const a = u[i], l = light(4 * i);
-        low[a] = min(low[a], l);
-        high[a] = max(high[a], l);
+        const l = light(4 * i);
+        low[u[i]] = min(low[u[i]], l);
+        high[u[i]] = max(high[u[i]], l);
       }
       for (let i = start; i < start + W; i++) {
-        const a = u[i], j = 4 * i, l = light(j);
-        // Tilt the strokes in correspondence space so both eyes see the same slant.
-        // Quiet areas need less contrast than pairs spanning a highlight and a shadow.
-        const x = (a + offset) % far,
-          shade = hash(floor((x + y * 0.28) / size), floor(y / size), seed) < 0.5 ? -1 : 1,
-          contrast = 35 + 23 * min(1, (high[a] - low[a]) / 130),
+        const a = u[i],
+          j = 4 * i,
+          l = light(j),
+          shade = clamp((gap[a] - 0.45) * 4, -1, 1),
           mid = (high[a] + low[a]) / 2,
-          tone = 127.5 + 0.3 * (l - 127.5) + 0.22 * (mid - 127.5) + shade * contrast;
-        for (let c = j; c < j + 3; c++) D[c] = tone + 0.66 * (art[c] - l);
+          // The two eyes compare places with different tones. What they share stays as it is,
+          // and only the difference is held back, the more the larger it is.
+          own = l - mid,
+          tone = 127.5 + 0.75 * (mid - 127.5 + own / (1 + abs(own) / 16)) + shade * (36 + (42 * (high[a] - low[a])) / 255);
+        for (let c = j; c < j + 3; c++) D[c] = tone + 0.75 * (art[c] - l);
         D[j + 3] = 255;
       }
     }
+  }
+  // Rows are solved one by one, so a single row can jump and leave a fleck in a
+  // picture. Take the middle one of five rows, as long as they belong together.
+  const five = new Uint16Array(5);
+  function settled(u, i, W) {
+    const a = u[i],
+      up = i - 2 * W,
+      down = i + 2 * W;
+    if (up < 0 || down >= u.length) return a;
+    if (u[up] === a && u[down] === a) return a;
+    for (let k = 0; k < 5; k++) five[k] = u[up + k * W];
+    five.sort();
+    return five[2];
   }
   function strips(pic, far, H, pal, seed, k, grain) {
     const s = pic.canvas,
       seam = max(2, round(far * 0.22)),
       z = (far + seam) / s.width,
-      h = min(H, max(8, round(s.height * z))),
+      high = max(8, s.height * z),
+      rows = max(1, round(H / high)),
+      // whole copies from top to bottom, as long as that hardly stretches them
+      h = abs(H / rows / high - 1) < 0.2 ? ceil(H / rows) : min(H, round(high)),
       c = document.createElement('canvas'),
       x = c.getContext('2d', { willReadFrequently: true });
     c.width = far + seam;
     c.height = h;
-    // A transparent pattern still needs matching marks for the eyes to follow.
-    if (pic.read?.F[3].some(a => a < 1)) {
-      const dot = strip('dots', far, h, k, { colours: pal.length, grain, seed });
-      for (let j = 0; j < h; j++)
-        for (let i = 0; i < far + seam; i++) {
-          x.fillStyle = pal[dot(i % far, j)];
-          x.fillRect(i, j, 1, 1);
-        }
-    }
+    x.fillStyle = pal[0]; // seen through a transparent pattern
+    x.fillRect(0, 0, far + seam, h);
     x.drawImage(s, 0, 0, far + seam, h);
     const A = x.getImageData(0, 0, far + seam, h).data,
       D = new Uint8ClampedArray(4 * far * h),
@@ -1196,9 +1271,10 @@
           b = 4 * far * (h - 1 - (soft - 1 - j)) + i;
         D[b] = D[b] * (1 - f) + D[4 * far * j + i] * f * 0.5 + D[b] * f * 0.5;
       }
-    // A sky or a plain logo may have no horizontal detail at all. Add
-    // fine matching marks only in quiet patches, before repeating the strip.
-    const cell = max(1, round(k * min(grain, 3) * 0.6));
+    // A sky or a plain logo may have no horizontal detail at all. Engrave
+    // fine lines only where a patch is one plain colour, before repeating the strip.
+    const cell = max(1, round(k * min(grain, 3) * 0.6)),
+      line = burin(far, 2.6 * k * min(grain, 3), seed);
     for (let y = 0; y < h; y++)
       for (let i = 0; i < far; i += 4 * cell) {
         const end = min(far, i + 4 * cell);
@@ -1209,14 +1285,14 @@
           dark = min(dark, l);
           light = max(light, l);
         }
-        const strength = 0.22 * max(0, 1 - (light - dark) / 48);
+        const strength = 0.22 * max(0, 1 - (light - dark) / 10);
         if (!strength) continue;
         // Put highlights on dark colours and shadows on light ones. Saturated
         // highlights and deep shadows keep their original extreme channels.
         const target = dark + light < 255 ? 255 : 0;
         for (let x = i; x < end; x++) {
           const o = 4 * (y * far + x),
-            amount = strength * hash(floor(x / cell), floor(y / cell), seed);
+            amount = strength * clamp(2.3 - 4 * line(x, y), 0, 1);
           for (let c = o; c < o + 3; c++) D[c] += amount * (target - D[c]);
         }
       }

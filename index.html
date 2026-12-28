@@ -126,19 +126,17 @@ dialog .top{display:flex;align-items:center;gap:10px;margin-bottom:14px}dialog .
 
 .hands{display:grid;grid-template-columns:repeat(auto-fit,minmax(196px,1fr));gap:10px}.hands button{text-align:left;padding:12px 14px;display:grid;gap:2px;align-content:start}.hands b{font-size:17px}.hands small{font-size:14px;color:var(--dim);line-height:1.4}#hand h3{font-size:16px;margin:18px 0 8px}.mm{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;margin-top:10px;font-size:15px}.mm .seg{flex:1 1 240px;max-width:340px}
 #explore{width:min(560px,calc(100vw - 24px))}#kinds{display:grid;gap:2px}#kinds button{text-align:left;border-color:transparent;display:grid;grid-template-columns:104px minmax(0,1fr);gap:10px;align-items:baseline;padding:9px 12px}#kinds small{font-size:15px;color:var(--dim);line-height:1.35}
-#start #gallery{padding-top:0}
-#gallery>div:first-child{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
-#start #projectTitle,#start #familyTitle{font:600 clamp(21px,2.1vw,30px)/1.18 var(--serif);margin:0}
-#start #familyTitle{margin-bottom:14px;scroll-margin:12px}
-#browseFamilies{flex:none;color:var(--dim)}
-#projects{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
-#projects button{padding:0;display:grid;grid-template-columns:1fr auto;grid-template-rows:auto 1fr;align-items:center;overflow:hidden;text-align:left;background:var(--bg)}
-#projects img{grid-column:1/-1;width:100%;height:auto;display:block}
-#projects span{padding:11px 14px}
-#projects b{display:block;font:600 20px/1.15 var(--serif)}
+#start #first{padding-top:0}
+#start #familyTitle{font:600 clamp(21px,2.1vw,30px)/1.18 var(--serif);margin:0}
+#start #familyTitle{margin:0 0 12px}
 #printTip{margin-bottom:14px;color:var(--dim);font-size:15px}
-#projects [data-topic] img{height:clamp(200px,22vw,340px);object-fit:contain;background:var(--deep)}
-@media(max-width:560px){#projects [data-topic]{grid-column:1/-1}#projects [data-topic] img{height:auto;max-height:65svh;aspect-ratio:auto}}
+#projects [data-project=greeting],#projects [data-project=strip],#projects [data-project=tilt],#projects [data-topic]{grid-column:span 2}
+/* a painting is never cropped: it hangs in front of its own blur */
+#projects [data-topic]{background-size:cover;background-position:center}#projects [data-topic] img{object-fit:contain;backdrop-filter:blur(18px) brightness(.5)}
+@media(max-width:640px){#projects [data-topic]{grid-column:auto}#projects [data-topic] small{display:none}}
+/* a word and a banner are shown whole, above their label */
+#projects [data-project=greeting]{background:#ffda81}#projects [data-project=strip]{background:#efe4cc}#projects :is([data-project=greeting],[data-project=strip]) img{object-fit:contain;height:calc(100% - 58px)}
+#projects button[hidden]{display:none}
 #lopts [data-l="relief"]{-webkit-tap-highlight-color:transparent;color:var(--ok)}
 #relief{width:min(460px,calc(100vw - 24px))}#relief canvas{display:block;width:min(100%,52svh);margin:10px auto;border-radius:12px}
 #relief input{width:100%;min-height:44px}#relief h2{margin:0}#relief p{margin:0 0 12px}
@@ -147,12 +145,7 @@ dialog .top{display:flex;align-items:center;gap:10px;margin-bottom:14px}dialog .
   #relief canvas{grid-area:1/1/4/2;width:100%;margin:0}
   #relief p{margin:0;font-size:14px}#relief h2{font-size:18px}
 }
-#projects strong{display:block;font:600 12px/1.3 var(--sans,sans-serif);color:var(--ok);margin-bottom:5px}
-#projects small{display:block;margin-top:4px;color:var(--dim);font-size:14px;line-height:1.3}
-#projects i{font:23px/1 sans-serif;color:var(--hot);padding-right:16px}
-#projects button:hover{border-color:var(--hot);background:var(--up)}
-@media(max-width:900px){#projects{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}}
-@media(max-width:560px){#projects b{font-size:17px}#projects span{padding:9px}#projects i{display:none}#projects small{font-size:13px}#browseFamilies{padding:5px 9px;font-size:14px}#projects img{aspect-ratio:1.6;object-fit:cover}#projects [data-project=greeting] img,#projects [data-project=strip] img{object-fit:contain;background:#ffda81}#projects [data-project=strip] img{background:#efe4cc}}
+#projects strong,#projects small{display:block;font:inherit}
 #evolve{width:min(990px,96vw);padding:20px}
 #evolve header,.evoSettings,.evoActions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 #evolve h2{flex:1;font:600 32px var(--serif)}
@@ -240,26 +233,29 @@ dialog .top{display:flex;align-items:center;gap:10px;margin-bottom:14px}dialog .
 #evoCompare canvas{max-width:min(240px,55dvh)}
 }
 /* a wall of cloths, each in its own colours, edge to edge */
-#start{position:fixed;inset:0;z-index:6;overflow:auto;background:var(--deep);padding:0 0 40px}#start[hidden]{display:none}#start>header{display:flex;flex-wrap:wrap;gap:4px 24px;align-items:end;padding:clamp(14px,2.4vh,26px) clamp(14px,3vw,40px) clamp(12px,2vh,20px)}#start>header div{flex:1 1 300px}#start>header p{color:var(--dim)}#start h1{font:600 clamp(27px,4.2vw,44px)/1.1 var(--serif);text-wrap:balance}#start h2{margin-bottom:8px}#start>section{padding:22px clamp(14px,3vw,40px) 0}
-#wall{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));grid-auto-rows:clamp(150px,27vh,250px);grid-auto-flow:dense}#wall button{position:relative;border:0;border-radius:0;padding:0;overflow:hidden;text-align:left;display:grid;align-content:end;background:var(--bg)}#wall img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}#wall span{position:relative;justify-self:start;max-width:calc(100% - 14px);padding:7px 14px 8px 12px;font-size:14px;line-height:1.3;border-radius:0 10px 0 0}#wall b{display:block;font:600 19px/1.2 var(--serif)}#wall button:hover b{text-decoration:underline;text-underline-offset:4px;text-decoration-thickness:2px}#wall button:focus-visible{outline-offset:-5px;outline-width:4px;z-index:1}
+#start{position:fixed;inset:0;z-index:6;overflow:auto;background:var(--deep);padding:0 0 40px}#start[hidden]{display:none}#start>header{display:flex;gap:8px;align-items:center;padding:clamp(14px,2.4vh,26px) clamp(14px,3vw,40px) clamp(12px,2vh,20px)}#start h1{flex:1;font:600 clamp(25px,4.2vw,44px)/1.1 var(--serif)}#start h2{margin-bottom:8px}#start>section{padding:22px clamp(14px,3vw,40px) 0}
+#wall,#projects{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));grid-auto-rows:clamp(150px,27vh,250px);grid-auto-flow:dense}:is(#wall,#projects) button{position:relative;border:0;border-radius:0;padding:0;overflow:hidden;text-align:left;display:grid;align-content:end;background:var(--bg)}:is(#wall,#projects) img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}:is(#wall,#projects) span{position:relative;justify-self:start;max-width:calc(100% - 14px);padding:7px 14px 8px 12px;font-size:14px;line-height:1.3;border-radius:0 10px 0 0}:is(#wall,#projects) b{display:block;font:600 19px/1.2 var(--serif)}:is(#wall,#projects) button:hover b{text-decoration:underline;text-underline-offset:4px;text-decoration-thickness:2px}:is(#wall,#projects) button:focus-visible{outline-offset:-5px;outline-width:4px;z-index:1}
 #wall [data-fam=wall],#wall [data-fam=mine]{grid-column:span 2;grid-row:span 2}#wall [data-fam=lock],#wall [data-fam=art],#wall [data-fam=stereo]{grid-column:span 2}#wall [data-fam=morph]{grid-column:span 3}#drop{position:fixed;inset:14px;z-index:60;display:grid;place-items:center;background:#0b2e34e6;border:3px dashed var(--hot);border-radius:16px;font-size:24px;pointer-events:none}#drop[hidden]{display:none}
-@media(max-width:1000px){#wall{grid-template-columns:repeat(4,minmax(0,1fr));grid-auto-rows:clamp(150px,24vh,230px)}}
-@media(max-width:640px){#wall{grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:154px}#wall [data-fam]{grid-column:auto;grid-row:auto}#wall [data-fam=wall],#wall [data-fam=mine],#wall [data-fam=morph]{grid-column:span 2}#wall span{font-size:13px;padding:6px 10px 7px 10px}#wall b{font-size:17px}}
-#shelf .run1{display:flex;gap:10px;overflow-x:auto;scrollbar-width:thin;padding-bottom:6px}.kept{position:relative;flex:none;width:148px}.kept>button:first-child{width:100%;padding:0 0 7px;overflow:hidden;display:grid;gap:6px;font-size:14px;line-height:1.3;text-align:left}.kept img,.kept .no{width:100%;height:100px;object-fit:cover;display:block;background:var(--bg)}.kept span{padding:0 9px}.kept small{display:block;color:var(--dim);font-size:13px}.kept .bin{position:absolute;right:4px;top:4px;background:var(--deep);border-color:transparent}
-.also{display:flex;flex-wrap:wrap;gap:8px}#oops:empty,#undone:empty{display:none}#undone{display:flex;gap:12px;align-items:center}#keys{font-size:15px;color:var(--dim);display:grid;gap:4px;margin:8px 0 0;padding:0;list-style:none}#start summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var(--dim);font-size:15px}@media(pointer:coarse){#keys .keys{display:none}}@media(pointer:fine) and (hover:hover){#keys .touch{display:none}}
+@media(min-width:1001px){#wall [data-fam=border],#wall [data-fam=arbor]{grid-column:span 2}}
+@media(max-width:1000px){#wall,#projects{grid-template-columns:repeat(4,minmax(0,1fr));grid-auto-rows:clamp(150px,24vh,230px)}}
+@media(max-width:640px){#wall,#projects{grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:154px}#wall [data-fam]{grid-column:auto;grid-row:auto}#wall [data-fam=wall],#wall [data-fam=mine],#wall [data-fam=morph]{grid-column:span 2}:is(#wall,#projects) span{font-size:13px;padding:6px 10px 7px 10px}:is(#wall,#projects) b{font-size:17px}}
+/* what is kept hangs edge to edge too */
+#shelf .run1{display:flex;overflow-x:auto;scrollbar-width:thin}.kept{position:relative;flex:none;width:190px;height:154px}.kept>button:first-child{position:absolute;inset:0;width:100%;border:0;border-radius:0;padding:0;overflow:hidden;display:grid;align-content:end;font-size:14px;line-height:1.3;text-align:left}.kept img,.kept .no{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:var(--bg)}.kept span{position:relative;justify-self:start;padding:6px 12px 7px 10px;background:var(--deep);border-radius:0 10px 0 0}.kept small{display:block;color:var(--dim);font-size:13px}.kept>button:first-child:focus-visible{outline-offset:-5px}.kept .bin{position:absolute;right:4px;top:4px;background:var(--deep);border-color:transparent}
+.also{display:flex;flex-wrap:wrap;gap:0 26px}.also button{border:0;border-radius:0;background:none;padding:5px 0;font-size:16px;color:var(--dim)}.also button:hover{color:var(--ink);text-decoration:underline;text-underline-offset:4px}#gallery summary{font-size:16px}#gallery summary:after{content:"+";margin-left:8px;font-size:20px}#gallery[open] summary:after{content:"\2212"}#gallery[open] summary{margin-bottom:8px}#gallery #uses{padding:0 clamp(14px,3vw,40px)}#gallery>summary,#gallery>#printTip{margin-left:clamp(14px,3vw,40px);margin-right:clamp(14px,3vw,40px)}#oops:empty,#undone:empty{display:none}#undone{display:flex;gap:12px;align-items:center}#keys{font-size:15px;color:var(--dim);display:grid;gap:4px;margin:8px 0 0;padding:0;list-style:none}#start summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var(--dim);font-size:15px}@media(pointer:coarse){#keys .keys{display:none}}@media(pointer:fine) and (hover:hover){#keys .touch{display:none}}
 </style>
-<section id="start" aria-labelledby="sq" hidden><header><div><p>Pick a project and make it your own.</p><h1 id="sq">Kaleidozoo</h1></div><button type="button" id="evoLaunch">Evolution</button><button type="button" id="luck" class="main">Surprise me</button><button type="button" id="towork" hidden>Your work</button></header>
+<section id="start" aria-labelledby="sq" hidden><header><h1 id="sq">Kaleidozoo</h1><button type="button" id="towork" hidden>Your work</button><button type="button" id="luck" class="main">Surprise me</button></header>
   <p id="storageWarning" role="alert" hidden>Changes are only in this tab. Save a drawing file before closing it.</p>
-  <section id="gallery" aria-labelledby="projectTitle">
-    <div><h2 id="projectTitle">What would you like to make?</h2><button type="button" id="browseFamilies">All patterns ↓</button></div>
+  <section id="first"><h2 id="familyTitle">All patterns</h2></section>
+  <div id="wall"></div>
+  <section id="undoing"><p id="undone" role="status"></p><div id="shelf" hidden><h2>Your work</h2><div class="run1"></div></div></section>
+  <section><div class="also" role="group" aria-label="Other tools"><button type="button" id="evoLaunch" title="Cross two patterns and keep the best children">Evolution</button><button type="button" data-new="draw" title="Many knots and shapes in one picture">Knot studio</button><button type="button" data-new="chart" title="Charts for stitching, knitting and weaving">Squared paper</button><button type="button" id="maths" title="One rule at a time, with its numbers">Maths tools</button><button type="button" id="open" title="Finished knots and charts to change">Studio examples</button><button type="button" id="learn" title="How knots, tiles and weaves work">Lessons</button><input type="file" id="file" accept=".svg,.json,image/svg+xml,application/json" hidden><button type="button" id="pickfile" title="A drawing that you saved here">Open a file</button></div><p id="oops" role="status"></p></section>
+  <details id="gallery">
+    <summary>Finished pieces to remix</summary>
     <div id="uses" role="group" aria-label="Filter projects"></div>
     <p id="printTip" hidden>Look through the ink until two dots become three. Or choose Light painting to see the relief without dots.</p>
     <div id="projects"></div>
-  </section>
-  <section><h2 id="familyTitle" tabindex="-1">All patterns</h2></section>
-  <div id="wall"></div>
-  <section id="undoing"><p id="undone" role="status"></p><div id="shelf" hidden><h2>Your work</h2><div class="run1"></div></div></section>
-  <section><h2>Other tools</h2><div class="also"><button type="button" data-new="draw">Knot studio</button><button type="button" data-new="chart">Squared paper</button><button type="button" id="open">Examples</button><button type="button" id="maths">Maths tools</button><button type="button" id="learn">Lessons</button><input type="file" id="file" accept=".svg,.json,image/svg+xml,application/json" hidden><button type="button" id="pickfile">Open a file</button></div><p id="oops" role="status"></p></section></section>
+  </details>
+</section>
 
 <style>
 #uses,.trial{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}

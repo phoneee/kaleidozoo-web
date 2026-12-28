@@ -2,7 +2,7 @@
    doesn't render drawings or change the active editor's history. */
 (function () {
   'use strict';
-  const projects = [...Projects.recipes.slice(0, 3), ...StickerOrbit.recipes, ...Projects.recipes.slice(3), ...Forbidden.recipes];
+  const projects = [...Projects.recipes, ...StickerOrbit.recipes, ...Forbidden.recipes];
   function create(r) {
     if (r.print) return Library.clean(FinePrint[r.print]);
     if (r.orbit != null) return StickerOrbit.create(r.orbit);
@@ -30,13 +30,15 @@
     button.dataset.group = r.group;
     const print = r.print && FinePrint[r.print];
     const preview = print ? print.src[print.a.texture] : 'project-' + r.id + '.webp';
-    button.innerHTML = `<img src="${preview}" width="840" height="420" alt="" decoding="async"><span><b>${r.title}</b><small>${r.use}</small></span><i aria-hidden="true"><svg width="20" height="20" viewBox="0 0 20 20"><path d="M4 16 16 4M5 4h11v11" fill="none" stroke="currentColor" stroke-width="2"/></svg></i>`;
+    const ground = r.colors?.[0] || '#0b2e34';
+    button.innerHTML = `<img src="${preview}" width="840" height="420" alt="" decoding="async"><span style="background:${ground};color:${Colour.lum(ground) > 0.3 ? '#14242b' : '#f7efdc'}"><b>${r.title}</b><small>${r.use}</small></span>`;
     if (print) {
       button.querySelector('img').alt = r.art;
       button.dataset.topic = r.topic;
+      button.style.backgroundImage = `url(${preview})`;
       const label = document.createElement('strong');
       label.textContent = r.topic;
-      button.querySelector('span').prepend(label);
+      button.querySelector('b').after(label);
     }
     button.onclick = () =>
       Library.present(create(r), 0, {
@@ -45,11 +47,6 @@
       });
     cards.append(button);
   }
-  document.getElementById('browseFamilies').onclick = () => {
-    const title = document.getElementById('familyTitle');
-    title.focus({ preventScroll: true });
-    title.scrollIntoView();
-  };
   // Render only when the visitor opens the panel, without touching the editor history.
   async function previewChoices(box, region, choices, apply, lend, make, current, original) {
     if (box.childElementCount) return;

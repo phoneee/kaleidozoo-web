@@ -5,18 +5,20 @@
   const node = typeof module != 'undefined' && module.exports;
   const G = node ? require('../region.js') : root.Region;
   const { sin, cos, PI, min, max, hypot, floor, round } = Math;
-  function walk(q, count, visit) {
+  // t: a moment, 0 to 1. The dots keep their pins while the rule bends and springs back.
+  function walk(q, count, visit, t0 = 0) {
     const { inner, turn, avoid } = q.p;
     const tips = q.p[q.k + 'Tips'],
       jump = q.p[q.k + 'Jump'];
     const n = round(tips) * (q.k === 'star' ? 2 : 1),
-      a = q.k === 'whirl' ? (turn * PI) / 180 : 0;
+      wave = sin(2 * PI * t0),
+      a = q.k === 'whirl' ? ((turn + 14 * wave) * PI) / 180 : 0;
     const c = cos(a),
       s = sin(a),
-      t = jump / 100;
+      t = (jump + (q.k === 'whirl' ? 0 : 5 * wave)) / 100;
     const pins = Array.from({ length: n }, (_, i) => {
       const u = (2 * PI * i) / n,
-        r = q.k === 'star' && i % 2 ? inner / 100 : 1;
+        r = q.k === 'star' && i % 2 ? (inner / 100) * (1 + 0.3 * wave) : 1;
       return [sin(u) * r, -cos(u) * r];
     });
     let seed = q.seed | 0,
@@ -103,7 +105,8 @@
       { k: 'avoid', label: 'Never pick the same pin twice in a row', ck: 1, d: false, shown: true },
     ],
     parts: { walk },
-    gen(q, R) {
+    live: 'Bend the rule',
+    gen(q, R, look) {
       const dots = round(q.p.trace ? q.p.hop : q.p.dots);
       const centres = places(R, round(q.p.cornersTips) === 3 && q.k === 'corners');
       const inks = [[], [], [], []],
@@ -145,7 +148,7 @@
           }
           prev = next;
         }
-      });
+      }, look?.t);
       if (R.page) for (const [x, y] of pins) rule.push({ dot: pt(x, y) });
       if (q.p.trace) {
         for (const [u, v, radius] of centres)

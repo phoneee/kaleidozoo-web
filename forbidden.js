@@ -58,7 +58,7 @@
     use,
     art,
     answer,
-    group: 'Forbidden Gallery',
+    group: 'Hidden 3D',
     f: 'stereo',
     k: 'photo',
   }));

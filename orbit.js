@@ -6,7 +6,7 @@
     ['cosmic-candy', 'Cosmic Candy', 'Find a wink · Flat'],
     ['alien-arcade', 'Alien Arcade', 'Look past the bricks'],
     ['bubble-trouble', 'Bubble Trouble', 'Find a grin · Stairs'],
-  ].map(([id, title, use], index) => ({ id, title, use, orbit: index, group: 'Sticker Orbit 2027', f: 'stereo', k: 'photo' }));
+  ].map(([id, title, use], index) => ({ id, title, use, orbit: index, group: 'Hidden 3D', f: 'stereo', k: 'photo' }));
 
   function create(id) {
     const s = Library.fresh('stereo', 'photo');

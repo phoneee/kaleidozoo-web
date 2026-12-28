@@ -107,6 +107,19 @@
   } // families that came as an idea
 
   /* ---------- state ---------- */
+  // how a drawing appears when it is played or saved as a film
+  const WAYS = [
+      ['grow', 'It grows'],
+      ['live', 'Never still'],
+      ['bloom', 'From the middle'],
+      ['sweep', 'From the top'],
+      ['spark', 'Here and there'],
+    ],
+    PACES = [
+      [3, 'Quick'],
+      [6, 'Calm'],
+      [10, 'Slow'],
+    ];
   const PAGES = [
       ['1:1', 'Square', 300, 300],
       ['4:5', 'Portrait', 264, 330],
@@ -162,6 +175,7 @@
     open_ = false,
     asked = 0,
     grow = 1,
+    growFor = 2100, // milliseconds
     t0 = 0,
     note = '',
     busy = false,
@@ -171,6 +185,8 @@
   const begin_ = (f, k) => {
       const q = A.start(f, k || FIRST[f]);
       if (f == 'mine') q.img = idNow() || example();
+      // made of what it hides, not of dots thrown at random
+      if (f == 'stereo') Object.assign(q.p, { tex: 'mini', mini: 'same' });
       return q;
     },
     fresh = (f, k) => ({
@@ -226,6 +242,8 @@
     ])
       if (Number.isFinite(+s[k])) f[k] = clamp(+s[k], lo, up);
     if (s.hollow === true) f.hollow = true;
+    if (WAYS.some(w => w[0] == s.way)) f.way = s.way;
+    if (PACES.some(p => p[0] == s.pace)) f.pace = s.pace;
     if (s.col && hex(s.col.gr) && Array.isArray(s.col.mix)) {
       const m = s.col.mix.filter(PR.valid).slice(0, 6);
       if (m.length)
@@ -586,21 +604,28 @@
     c.setTransform(k, 0, 0, k, x, y);
     const region = o.region || R0;
     if (region.page && !o.bare) {
-      c.fillStyle = S.col.gr;
-      const b = region.box;
+      c.fillStyle = o.ground || S.col.gr;
+      const b = boxNow(region, o.frame);
       c.fillRect(b[0], b[1], b[2] - b[0], b[3] - b[1]);
     }
     const draw = o.sliced ? A.paintSteps : A.paint;
-    return draw(c, o.frame || pics, { u: o.u, lend: lend(o.n || 'x'), edge: S.edge, ink: o.ink || look.ink, R: region, seam: true });
+    return draw(c, o.frame || pics, { u: o.u, way: S.way, lend: lend(o.n || 'x'), edge: S.edge, ink: o.ink || look.ink, R: region, seam: true });
   }
-  const LOOP = 6; // seconds until a moving picture is back where it began
+  const pace = () => S.pace || 6; // seconds until a moving picture is back where it began
   let alive = null; // { t0 }: it is moving on the screen now
-  const moves = () => !S.b && !!A.by[S.a.f].moves && A.by[S.a.f].moves(S.a),
-    frame = (t, o) => {
-      // the picture at a moment, 0 to 1, of its loop
-      const p = A.make(S.a, R0, { ...look, ...o, t });
+  const moves = () => !S.b && (A.by[S.a.f].moves ? A.by[S.a.f].moves(S.a) : S.way == 'live' && !!A.by[S.a.f].live),
+    // the ways that would show in this drawing: a braid or a knot is one thread and has only its own
+    ways = () => {
+      if (isLong() || A.by[S.a.f].moves) return [];
+      const L = pics.flatMap(p => p.layers),
+        parts = L.length && L.every(l => !l.plan && !l.art);
+      return WAYS.filter(([k]) => (k == 'live' ? !S.b && A.by[S.a.f].live : k == 'grow' || parts));
+    },
+    frame = (t, o, R0_ = R0) => {
+      // the picture at a moment, 0 to 1, of its loop; without t: at rest
+      const p = A.make(S.a, R0_, { ...look, ...o, t });
       p.pal = A.palette(look);
-      p.ground = R0.page ? S.col.gr : A.innerGround(S.col.gr);
+      p.ground = R0_.page ? S.col.gr : A.innerGround(S.col.gr);
       p.pal = [p.ground, ...p.pal.slice(1)];
       return [p];
     };
@@ -677,11 +702,11 @@
       w = $('lcv').width,
       h = $('lcv').height;
     if (grow < 1) {
-      grow = clamp((performance.now() - t0) / 2100, 0, 1);
+      grow = clamp((performance.now() - t0) / growFor, 0, 1);
       ask();
     }
     if (alive) {
-      pics = frame(((performance.now() - alive.t0) / 1000 / LOOP) % 1, { quick: true, fine: 620 });
+      pics = frame(((performance.now() - alive.t0) / 1000 / pace()) % 1, { quick: true, fine: 620 });
       ask();
     }
     const sheet = R0.page ? '#0b2e34' : S.col.gr;
@@ -884,7 +909,8 @@
         };
         const { D, w, h, x0, y0 } = R,
           region = { D, w, h, x0, y0, page: R.page ? R.box.slice(2) : null };
-        const style = glyphs ? { ...l, layout: glyphs.layout } : l;
+        const sheet = q.f === 'stereo' && album.get(q.texture || q.img)?.canvas,
+          style = glyphs ? { ...l, layout: glyphs.layout } : sheet ? { ...l, aspect: sheet.width / sheet.height } : l;
         const bitmapOK = !!root.ImageBitmapRenderingContext;
         worker.postMessage({ q, l: style, pal, region, bitmapOK, split: !!S.b, im: album.get(q.img)?.im, tint: album.get(q.tint)?.im },
           glyphs?.buffers || []);
@@ -1013,6 +1039,7 @@
     }
     if (o.grow && !calm && !slowEdit()) {
       grow = 0;
+      growFor = 2100;
       t0 = performance.now();
     }
     const e = document.activeElement;
@@ -1179,7 +1206,11 @@
           : n.ck
             ? tick('p.' + n.k, n.label, q.p[n.k])
             : n.list
-              ? `<div><p class="lab">${n.label}</p>${n.list.length > 4 ? chips('p.' + n.k, n.list, q.p[n.k]) : seg('p.' + n.k, n.list, q.p[n.k])}</div>`
+              ? `<div><p class="lab">${n.label}</p>${(n.list.length > 4 ? chips : seg)(
+                  'p.' + n.k,
+                  n.can ? n.list.filter(([v]) => v == q.p[n.k] || n.can(q, v)) : n.list,
+                  q.p[n.k],
+                )}</div>`
               : slide('p.' + n.k, n.label, n.a, n.b, n.step, q.p[n.k], n.unit || '');
   // a family that names a neighbour stands right after it
   const beside = L =>
@@ -1265,7 +1296,7 @@
       : mask && !mask.some(a => a !== mask[0])
       ? 'This image has uniform opacity. Try Brightness or a PNG with transparent areas.'
       : 'Opaque pixels rise. Transparent pixels show the background. Try a transparent PNG.';
-    const browse = q.texture ? '<button type="button" data-l="browseTextures">Browse patterns</button>' : '';
+    const browse = q.texture && !root.Forbidden?.find(q) ? '<button type="button" data-l="browseTextures">Browse patterns</button>' : '';
     const reveal = source && root.Forbidden?.find(q)
       ? `<div class="row">${pattern && album.has(q.texture) ? '<button type="button" data-l="lightArt">Light painting</button>' : ''}<button type="button" data-l="relief">Reveal relief</button></div>`
       : '';
@@ -1396,9 +1427,13 @@
               !(f.photo && (n.k == 'own' || (n.k == 'draw' && q.k != 'squares') || q.k == 'found')),
           ),
         ],
+        parts = f.sections?.(q),
+        knobs = A.knobsOf(q),
+        placed = parts?.flatMap(s => s[1]),
         c = S.col,
         dot = (v, i) =>
           `<label class="dot2" style="background:${PR.tint(v)}"><input type="color" value="${PR.tint(v)}" data-lc="${i}" aria-label="${i == 'gr' ? 'Ground' : 'Colour ' + (i + 1)}"></label>`;
+      if (parts) more.unshift(...knobs.filter(n => !placed.includes(n.k) && n.k != 'alpha'));
       const trial = q.f === 'grow' && ['sun', 'petals'].includes(q.k) ? `
         <section id="seedTrial"><p>How many spokes do you expect?</p>
         <div class="trial">${Projects.angles.map(a => `<button type="button" data-l="angleTrial:${a}" aria-pressed="${a === q.p.angle}">${a}°</button>`).join('')}</div>
@@ -1414,7 +1449,15 @@
               .map(([k, t]) => `<button type="button" data-l="part:${k}" aria-pressed="${ui.part == k}">${t}</button>`)
               .join('')}</div>`
           : ''
-      }${trial}${Projects.choices(S, A).length ? '<details id="variants"><summary>Try a variation</summary><p class="note">Compare with the current drawing. Pick one to apply it, then try Undo.</p><div></div></details>' : ''}${pictureControls(q)}<div class="knobs">${A.knobsOf(q).map(knob(q)).join('')}${f.ribbon ? slide('w', 'Ribbon', 14, 46, 1, S.w) + slide('air', 'Air at a crossing', 0, 16, 1, S.air) + slide('rim', 'Line beside the ribbon', 0, 14, 1, S.rim) + (pics.some(p => p.layers.some(l => l.plan || l.art)) ? tick('hollow', 'Hollow ribbon', S.hollow) : '') : ''}</div>${bending(q)}<div class="row"><button type="button" class="main" data-l="surprise">Surprise me</button><button type="button" data-l="nudge">Shake this one</button></div>
+      }${trial}${Projects.choices(S, A).length ? '<details id="variants"><summary>Try a variation</summary><p class="note">Compare with the current drawing. Pick one to apply it, then try Undo.</p><div></div></details>' : ''}${pictureControls(q)}<div class="knobs">${
+        parts
+          ? parts
+              .map(([title, keys]) => [title, keys.map(k => knobs.find(n => n.k == k)).filter(Boolean)])
+              .filter(s => s[1].length)
+              .map(([title, L]) => `<section class="knobs"><h2>${title}</h2>${L.map(knob(q)).join('')}</section>`)
+              .join('')
+          : knobs.map(knob(q)).join('')
+      }${f.ribbon ? slide('w', 'Ribbon', 14, 46, 1, S.w) + slide('air', 'Air at a crossing', 0, 16, 1, S.air) + slide('rim', 'Line beside the ribbon', 0, 14, 1, S.rim) + (pics.some(p => p.layers.some(l => l.plan || l.art)) ? tick('hollow', 'Hollow ribbon', S.hollow) : '') : ''}</div>${motion()}${bending(q)}<div class="row"><button type="button" class="main" data-l="surprise">Surprise me</button><button type="button" data-l="nudge">Shake this one</button></div>
 ${f.photo ? tick('p.own', "The picture's own colours", q.p.own) : f.tinted !== false && album.get(idNow()) && idNow() != DEMO && (q.tint || A.canTint(pics[S.b && ui.part == 'b' ? 1 : 0])) ? tick('tint', 'Paint it with your picture', !!q.tint) : ''}
 <div class="mine2"><p class="lab">${(f.photo && q.p.own) || q.tint ? 'Ground' : 'Colours'}</p><div class="dots2">${dot(c.gr, 'gr')}${(f.photo && q.p.own) || q.tint ? '' : `<i></i>${c.mix.map(dot).join('')}${c.mix.length < 5 ? `<button type="button" data-l="addcol" aria-label="Add a colour">+</button>` : ''}${c.mix.length > 1 ? `<button type="button" data-l="turncol" aria-label="Change the order of the colours" title="Change the order">${svg('M7 7h10l-3-3M17 17H7l3 3')}</button>` : ''}`}</div></div><div class="row"><button type="button" data-l="colpic">Colours from a picture</button>${f.photo || f.tinted === false || q.tint || !A.canTint(pics[S.b && ui.part == 'b' ? 1 : 0]) || (album.get(idNow()) && idNow() != DEMO) ? '' : '<button type="button" data-l="tintpic">Paint it with a picture</button>'}</div>
 ${chips(
@@ -1445,6 +1488,7 @@ ${more.length ? `<details${ui.more ? ' open' : ''}><summary>More</summary><div>$
         B = (k, t, d, m) =>
           `<button type="button" data-l="save:${k}"${unavailable || (invalid && k != 'json') ? ' disabled' : ''}${m ? ' class="first"' : ''}><b>${t}</b><small>${d}</small></button>`;
       return `${loading ? '<p role="status">Loading picture…</p>' : unavailable ? '<p role="status">Picture unavailable. Choose a picture in Play before saving.</p>' : invalid ? '<p role="status">Cannot draw this pattern in the selected shape. Change the pattern or shape, or save a drawing file to try again later.</p>' : ''}<div class="files2">${B('png', 'Picture', 'PNG, for posts and print', 1)}${B('mp4', 'Video', isLong() ? 'MP4 or WebM, a walk along the print' : moves() ? 'MP4 or WebM, it moves in a loop' : 'MP4 or WebM, the pattern grows')}${embedded ? B('svg', 'SVG with embedded image', 'Contains pixels, not cut paths') : B('svg', 'Vector file', 'SVG, for Illustrator or a cutter')}${B('chart', 'Stitch chart', 'Cross-stitch, knitting, crochet or weaving')}</div>
+${isLong() ? '' : `<section class="knobs"><h2>Ready to use</h2><div class="files2">${B('story', 'Story picture', 'PNG, 1080 by 1920')}${B('film', 'Story video', moves() ? 'It moves in a loop, 1080 by 1920' : 'It draws itself, 1080 by 1920')}${B('card', 'Postcard', 'PNG, 148 by 105 mm at 300 ppi')}${B('shirt', 'T-shirt print', 'PNG with no ground, up to 34 cm wide')}</div></section>`}
 <details${ui.files ? ' open' : ''} id="lfiles"><summary>Other files and sizes</summary><div><div class="files2">${tile ? B('tile', 'Seamless tile', 'PNG that repeats without a seam') : ''}${B('gif', 'GIF', isLong() ? 'A walk along the print' : moves() ? 'It moves in a loop' : 'The pattern grows, up to 720 pixels')}${B('json', 'Drawing file', 'Open it here again and go on')}${flat ? B('anim', 'Animated SVG', 'The strands draw themselves, in a browser') : ''}${cord?.ok ? B('cord', 'Cord pattern', `PDF in true size, ${cord.size.map(v => round(v / 10)).join(' by ')} cm, with the length of each cord`) : ''}</div>${cord ? (cord.ok ? `<div><p class="lab">Width of the cord</p>${seg('mm', [3, 5, 8, 12].map(v => [v, v + ' mm']), cordOf())}</div>` : `<p class="note">Cord pattern: ${esc(cord.why)}</p>`) : ''}<div><p class="lab">Longest side, pixels</p>${seg(
         'px',
         [
@@ -1458,6 +1502,12 @@ ${more.length ? `<details${ui.more ? ' open' : ''}><summary>More</summary><div>$
     },
   };
   // the colours of a pen; all: a first one that takes them in turn
+  const motion = () => {
+    const L = ways();
+    return L.length
+      ? `<section class="knobs" id="motion"><h2>When it plays</h2>${L.length > 1 ? chips('way', L.map(w => (w[0] == 'live' ? ['live', A.by[S.a.f].live] : w)), L.some(w => w[0] == S.way) ? S.way : 'grow') : ''}${seg('pace', PACES, pace())}</section>`
+      : '';
+  };
   const dots = (act, now, all) => {
     const pal = A.palette(look).slice(1),
       dot = (i, c, t) =>
@@ -1503,8 +1553,7 @@ ${more.length ? `<details${ui.more ? ' open' : ''}><summary>More</summary><div>$
       }
       box.querySelector('.textureStrip')?.previousElementSibling.insertAdjacentHTML(
         'beforeend',
-        ' · <button type="button" class="ln" data-l="shuffleTexture">Shuffle</button>' +
-          (P().p.tex === 'pic' ? '' : ' · <button type="button" class="ln" data-l="texturepic">Upload pattern</button>'),
+        ' · <button type="button" class="ln" data-l="shuffleTexture">Shuffle</button>',
       );
     }
     if (trialOpen) box.querySelector('#seedTrial details')?.setAttribute('open', '');
@@ -1654,6 +1703,8 @@ ${more.length ? `<details${ui.more ? ' open' : ''}><summary>More</summary><div>$
       p.size = min(12, 205 / max(Motifs.read(k).w, Motifs.read(k).h));
       p.gap = 14;
     }
+    // dots this small all look alike: light the relief itself
+    if (f == 'stereo') return drawRelief(A.by.stereo.parts.scene(q, LR, LR.box, 0), c, id);
     const style = { ...l, quick: true };
     if (lazy && heavy(q, LR)) {
       return makePart(lazy.task, { q, R: LR, l: style, pal }, lazy.stale).then(g => {
@@ -1661,6 +1712,22 @@ ${more.length ? `<details${ui.more ? ' open' : ''}><summary>More</summary><div>$
       });
     }
     return drawSample(A.make(q, f == 'free' ? LARGE : LR, style), c, id, pal);
+  }
+  function drawRelief(depth, c, id) {
+    const n = c.width,
+      x = c.getContext('2d'),
+      I = x.createImageData(n, n),
+      at = (i, j) => depth(((i + 0.5) / n - 0.5) * 236, ((j + 0.5) / n - 0.5) * 236);
+    for (let j = 0, e = 0; j < n; j++)
+      for (let i = 0; i < n; i++, e += 4) {
+        const slope = ((at(i + 1, j + 1) - at(i - 1, j - 1)) * n) / 16,
+          v = max(0, min(1, 0.22 + 0.5 * at(i, j) + max(-0.4, min(0.4, slope))));
+        [11, 46, 52].forEach((dark, k) => (I.data[e + k] = dark + v * ([243, 231, 201][k] - dark)));
+        I.data[e + 3] = 255;
+      }
+    x.putImageData(I, 0, 0);
+    little.set(id, c);
+    return c;
   }
   function drawSample(g, c, id, pal) {
     const { f, k, p } = g.part,
@@ -2317,6 +2384,16 @@ ${more.length ? `<details${ui.more ? ' open' : ''}><summary>More</summary><div>$
     save(k) {
       return save(k);
     },
+    way(k) {
+      S.way = k;
+      change();
+      if (!calm) $('lplay').click();
+    },
+    pace(v) {
+      S.pace = +v;
+      change();
+      if (!calm) $('lplay').click();
+    },
     lead(k) {
       S.lead = k;
       change({ grow: true });
@@ -2891,6 +2968,7 @@ ${more.length ? `<details${ui.more ? ' open' : ''}><summary>More</summary><div>$
       return;
     }
     grow = 0;
+    growFor = pace() * 700;
     t0 = performance.now();
     ask();
   };
@@ -4008,6 +4086,50 @@ ${more.length ? `<details${ui.more ? ' open' : ''}><summary>More</summary><div>$
     }
     return null;
   }
+  // A sheet of another size. A page is drawn anew to fill it; a shape or a slow pattern is laid on it whole.
+  const SHEETS = { story: [1080, 1920, 219, 390], film: [1080, 1920, 219, 390], card: [1748, 1240, 360, 255] };
+  function sheetOf(kind) {
+    const [w, h, a, b] = SHEETS[kind],
+      anew = R0.page && !S.b && !heavy(S.a, R0) && !pics.some(p => p.room || p.error),
+      R = anew ? G.page(a, b) : R0,
+      still = anew ? frame(undefined, {}, R) : pics,
+      box = boxNow(R, still),
+      m = anew ? 0 : 0.06 * w,
+      k = (anew ? max : min)((w - 2 * m) / (box[2] - box[0]), (h - 2 * m) / (box[3] - box[1]));
+    return { w, h, k, x: w / 2 - ((box[0] + box[2]) / 2) * k, y: h / 2 - ((box[1] + box[3]) / 2) * k, R, still, box };
+  }
+  // The drawing without its ground, also where the ground shows through a gap: draw it on black and on white,
+  // and whatever differs is a hole. This keeps soft edges soft on any cloth.
+  async function cutOut(g, stale, tell) {
+    const on = async (ground, n) => {
+        const c = canvas(g.w, g.h),
+          x = c.getContext('2d', { willReadFrequently: true });
+        const scan = picture(x, g.w, g.h, g.k, g.x, g.y, {
+          u: 1, bg: ground, ground, n: 'file', sliced: true,
+          frame: pics.map(p => ({ ...p, ground, pal: p.pal.map((v, i) => (i && v != S.col.gr ? v : ground)) })),
+        });
+        await drain(scan, stale, v => tell((n + v) / 2));
+        return x;
+      },
+      dark = await on('#000000', 0);
+    if (stale()) return null;
+    const light = await on('#ffffff', 1);
+    for (let y = 0; y < g.h && !stale(); y += 256) {
+      const h = min(256, g.h - y),
+        I = dark.getImageData(0, y, g.w, h),
+        a = I.data,
+        b = light.getImageData(0, y, g.w, h).data;
+      for (let i = 0; i < a.length; i += 4) {
+        const v = 255 - max(0, b[i] - a[i], b[i + 1] - a[i + 1], b[i + 2] - a[i + 2]);
+        if (v > 0) for (let j = 0; j < 3; j++) a[i + j] = min(255, (a[i + j] * 255) / v);
+        a[i + 3] = v;
+      }
+      dark.putImageData(I, 0, y);
+      await pauseWork();
+    }
+    light.canvas.width = light.canvas.height = 0;
+    return dark.canvas;
+  }
   async function seamless(px) {
     const l = tileLayer();
     if (!l) return null;
@@ -4128,6 +4250,29 @@ ${more.length ? `<details${ui.more ? ' open' : ''}><summary>More</summary><div>$
         say.textContent = 'Encoding PNG';
         bar.removeAttribute('value');
         blob = await blobOf(c);
+      } else if (kind == 'story' || kind == 'card') {
+        const g = sheetOf(kind),
+          c = canvas(g.w, g.h);
+        const scan = picture(c.getContext('2d'), g.w, g.h, g.k, g.x, g.y, {
+          u: 1, bg: S.col.gr, n: 'file', sliced: true, region: g.R, frame: g.still,
+        });
+        await drain(scan, stale, v => prog(v, 1, 'Painting'));
+        if (stale()) return;
+        blob = await blobOf(c);
+        ext = 'png';
+        file += '-' + kind;
+      } else if (kind == 'shirt') {
+        const g = shot(mobile ? 3000 : 4000);
+        let c;
+        if (R0.page) c = await cutOut(g, stale, v => prog(v, 1, 'Cutting out the ground'));
+        else {
+          c = canvas(g.w, g.h);
+          await drain(picture(c.getContext('2d'), g.w, g.h, g.k, g.x, g.y, { u: 1, n: 'file', sliced: true }), stale, v => prog(v, 1, 'Painting'));
+        }
+        if (stale()) return;
+        blob = await blobOf(c);
+        ext = 'png';
+        file += '-shirt';
       } else if (kind == 'tile') {
         blob = await blobOf(await seamless(min(2160, ui.px)));
         ext = 'png';
@@ -4136,9 +4281,11 @@ ${more.length ? `<details${ui.more ? ' open' : ''}><summary>More</summary><div>$
         const moving = moves() && !isLong();
         let lastFrame = -1,
           filmFrame;
-        const T = isLong() ? strollTime() : moving ? LOOP : 5.4,
-          sec = 4.2,
-          g = shot(kind == 'gif' ? min(720, ui.px) : min(2160, ui.px)),
+        const T = isLong() ? strollTime() : moving ? pace() : pace() * 0.9,
+          sec = pace() * 0.7,
+          fps = S.way == 'live' ? 30 : 15,
+          story = kind == 'film' && sheetOf(kind),
+          g = story || shot(kind == 'gif' ? min(720, ui.px) : min(2160, ui.px)),
           far = isLong(),
           b = R0.box,
           lies = b[2] - b[0] > b[3] - b[1];
@@ -4153,10 +4300,10 @@ ${more.length ? `<details${ui.more ? ' open' : ''}><summary>More</summary><div>$
           draw = t => {
             if (stale()) return;
             if (moving) {
-              const n = floor(((t / T) % 1) * LOOP * 15 + 1e-6);
+              const n = floor(((t / T) % 1) * T * fps + 1e-6);
               if (n != lastFrame) {
                 lastFrame = n;
-                filmFrame = frame(n / (LOOP * 15), { quick: false, fine: min(1080, max(g.w, g.h)) });
+                filmFrame = frame(n / (T * fps), { quick: false, fine: min(1080, max(g.w, g.h)) }, story ? story.R : R0);
               }
               return still(99);
             }
@@ -4179,7 +4326,7 @@ ${more.length ? `<details${ui.more ? ' open' : ''}><summary>More</summary><div>$
             await drain(scan, stale, v => prog(v, 1, 'Painting'));
             return c;
           },
-          still = t => picture(q, g.w, g.h, g.k, g.x, g.y, { u: clamp(t / sec, 0, 1), bg: S.col.gr, n: 'film', frame: filmFrame });
+          still = t => picture(q, g.w, g.h, g.k, g.x, g.y, { u: clamp(t / sec, 0, 1), bg: S.col.gr, n: 'film', frame: filmFrame || (story ? story.still : undefined), region: story ? story.R : undefined });
         if (far) {
           print = await whole();
           if (stale()) return;

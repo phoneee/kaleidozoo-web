@@ -7,8 +7,10 @@
   const G = node ? require('../region.js') : root.Region;
   const { PI, cos, sin, min, max, floor, ceil, abs } = Math;
 
-  function plan(q) {
-    const { pins, times, shift } = q.p;
+  // t: a moment, 0 to 1, in which the table slides to the next number and back
+  function plan(q, t = 0) {
+    const { pins, shift } = q.p,
+      times = q.p.times + (1 - cos(2 * PI * t)) / 2;
     const speed = q.k === 'orbit' ? -times : times;
     // Move by a whole number of pins. Even a negative speed wraps into the same ring.
     return Array.from({ length: pins }, (_, i) => (((speed * i + shift) % pins) + pins) % pins);
@@ -36,9 +38,10 @@
       orbit: [{ k: 'inner', label: 'Inner radius', a: 0.15, b: 0.95, step: 0.05, d: 0.68 }],
     },
     more: [{ k: 'thread', label: 'Thread width', a: 0.5, b: 3, step: 0.1, d: 1.4 }],
-    gen(q, R) {
+    live: 'Slide to the next table',
+    gen(q, R, look) {
       const { pins, lobes, inner, thread } = q.p,
-        targets = plan(q),
+        targets = plan(q, look?.t),
         orbit = q.k === 'orbit',
         [x0, y0, x1, y1] = R.box,
         w = x1 - x0,
@@ -50,13 +53,16 @@
       // Small shapes need a field of flowers. Keep the thread count independent
       // of the stroke thickness so changing the word preserves the arithmetic.
       const r = R.page ? min(w, h) * 0.46 : max(G.girth(R) * 1.45, max(w, h) / 11);
-      const points = targets.map((_, i) => {
+      const point = i => {
         const a = (2 * PI * i) / pins;
         const radius = q.k === 'petals' ? r * (0.8 + 0.2 * cos(lobes * a)) : r;
         return [radius * sin(a), -radius * cos(a)];
-      });
+      };
       function flower(x, y) {
-        const pin = (i, scale) => [x + points[i][0] * scale, y + points[i][1] * scale];
+        const pin = (i, scale) => {
+          const p = point(i);
+          return [x + p[0] * scale, y + p[1] * scale];
+        };
         for (let i = 0; i < pins; i++) {
           const j = targets[i];
           if (!orbit && i === j) continue;

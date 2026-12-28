@@ -13,7 +13,8 @@
     knob(k + 'Drag', 'Damping', 0, 6, drag, 0.1, '%'),
   ];
   // One unit of time is a complete turn of the reference oscillator.
-  function score(q) {
+  // lean: how far one of the motions has slipped behind the other, in turns. A whole turn is back at the start.
+  function score(q, lean = 0) {
     const { k, p } = q,
       drift = round(100 * p[k + 'Drift']) / 100,
       retention = 1 - p[k + 'Drag'] / 100;
@@ -21,7 +22,7 @@
     if (k === 'swing') {
       const a = round(p.across),
         b = round(p.down) + drift,
-        phase = (p.phase * PI) / 180,
+        phase = (p.phase * PI) / 180 + TAU * lean,
         amount = p.third / 100;
       const wave = t => (sin(t) + amount * sin(3 * t)) / (1 + amount);
       point = t => [wave(a * t + phase), wave(b * t)];
@@ -30,7 +31,7 @@
     } else if (k === 'orbit') {
       const b = 1 - round(p.tips) + drift,
         arm = p.arm / 100;
-      point = t => [(cos(t) + arm * cos(b * t)) / (1 + arm), (sin(t) + arm * sin(b * t)) / (1 + arm)];
+      point = t => [(cos(t) + arm * cos(b * t + TAU * lean)) / (1 + arm), (sin(t) + arm * sin(b * t + TAU * lean)) / (1 + arm)];
       frequency = round(p.tips);
       acceleration = (1 + arm * b * b) / (1 + arm);
     } else {
@@ -38,7 +39,7 @@
         b = round(p.petals) + drift;
       point = t => {
         let r = 0.69;
-        for (let i = 1; i < 2 * m; i += 2) r += (0.29 * sin(i * b * t)) / i;
+        for (let i = 1; i < 2 * m; i += 2) r += (0.29 * sin(i * b * t + TAU * lean * i)) / i;
         return [r * cos(t), r * sin(t)];
       };
       frequency = (2 * m - 1) * ceil(b) + 1;
@@ -62,11 +63,11 @@
       },
     };
   }
-  function generate(q, R) {
+  function generate(q, R, look) {
     const [x0, y0, x1, y1] = R.box,
       w = x1 - x0,
       h = y1 - y0;
-    const { at, frequency, acceleration, retention, phasePeriod } = score(q),
+    const { at, frequency, acceleration, retention, phasePeriod } = score(q, look?.t || 0),
       turns = round(q.p.turns);
     const cx = R.page ? (x0 + x1) / 2 : 0,
       cy = R.page ? (y0 + y1) / 2 : 0;
@@ -130,6 +131,7 @@
     extra: { swing: [knob('phase', 'Start angle', 0, 180, 40, 1, '°'), knob('third', 'Third wave', 0, 40, 0, 1, '%')] },
     more: [{ ...knob('turns', 'Passes', 1, 24, 16), shown: true }, knob('width', 'Pen width', 0.6, 3, 1.5, 0.1)],
     parts: { score },
+    live: 'Let the pens slip',
     gen: generate,
     how(q) {
       return [

@@ -119,6 +119,7 @@
           seed.best = d2;
           if (d2 <= clear * clear) {
             seed.done = true;
+            seed.age = p.age;
             break;
           }
         }
@@ -181,51 +182,89 @@
       return [x + s * u - b * v, y + s * v + b * u];
     });
   }
-  function gen(q, R) {
-    const { nodes, seeds, unit } = grow(q, R);
-    const stems = [],
-      leaves = [],
-      dots = [],
-      rule = [];
-    for (const s of seeds) {
-      if (q.p.show && !s.done)
-        dots.push({
-          L: [
-            [s.x, s.y],
-            [s.x + 0.1, s.y],
-          ],
-          w: unit * 4,
-          c: 4,
-        });
-      rule.push({ dot: [s.x, s.y] });
+  // The branches stay where they are while the leaves change or the wind blows.
+  const grownIn = new WeakMap();
+  function tree(q, R) {
+    const key = JSON.stringify([q.k, { ...q.p, size: 0, show: 0 }]);
+    let last = grownIn.get(R);
+    if (!last || last.key !== key) {
+      last = { key, ...grow(q, R) };
+      // the opening trunk has no rounds of its own: let it rise before the first fork
+      let trunk = 0;
+      for (const n of last.nodes) trunk = max(trunk, (n.up = n.parent < 0 ? 0 : n.age ? 0 : last.nodes[n.parent].up + 1));
+      for (const n of last.nodes) n.at = n.age ? trunk + n.age : n.up;
+      for (const s of last.seeds) if (s.done) s.at = s.age ? trunk + s.age : 0;
+      last.end = last.nodes.reduce((e, n) => max(e, n.at), 1);
+      grownIn.set(R, last);
     }
+    return last;
+  }
+  const ease = t => t * t * (3 - 2 * t),
+    // a bud opens a little too far, then settles
+    open = t => (t <= 0 ? 0 : t >= 1 ? 1 : 1 + 2.4 * (t - 1) ** 3 + 1.4 * (t - 1) ** 2);
+  // u: from bare seeds at 0 to the whole garden at 1.  t: a moment of the breeze, 0 to 1, or null when the air is still.
+  function figures(q, R, u, t) {
+    const { nodes, seeds, unit, end } = tree(q, R);
+    const BUD = 14,
+      now = u * (end + BUD),
+      stems = [],
+      leaves = [],
+      dots = [];
+    if (q.p.show)
+      for (const s of seeds) {
+        const left = !s.done ? 1 : u >= 1 ? 0 : 1 - (now - s.at) / 2;
+        if (left > 0) dots.push({ L: [[s.x, s.y], [s.x + 0.1, s.y]], w: unit * 4 * min(1, left), c: 4 });
+      }
+    // Every branch leans with the one that carries it, and thin ones lean more.
+    const at =
+      t == null
+        ? nodes
+        : nodes.reduce((L, n) => {
+            const p = nodes[n.parent];
+            if (!p) L.push(n);
+            else {
+              const a = (0.3 / sqrt(4 + n.load)) * (sin(TAU * t - n.x / (170 * unit)) + 0.4 * sin(2 * TAU * t + n.y / (90 * unit))),
+                [x, y] = [n.x - p.x, n.y - p.y],
+                b = L[n.parent];
+              L.push({ x: b.x + x * cos(a) - y * sin(a), y: b.y + x * sin(a) + y * cos(a) });
+            }
+            return L;
+          }, []);
     nodes.forEach((n, i) => {
-      const p = nodes[n.parent];
-      if (p)
+      const p = at[n.parent],
+        e = at[i],
+        born = now - n.at + 1;
+      if (born <= 0) return;
+      if (p) {
+        const f = min(1, born),
+          // a branch is thin when it is young
+          full = u >= 1 ? 1 : 0.3 + 0.7 * ease(min(1, born / (end - n.at + BUD)));
         stems.push({
-          L: [
-            [p.x, p.y],
-            [n.x, n.y],
-          ],
-          w: unit * (1 + 1.4 * sqrt(max(1, n.load))),
+          L: [[p.x, p.y], [p.x + (e.x - p.x) * f, p.y + (e.y - p.y) * f]],
+          w: unit * (1 + 1.4 * sqrt(max(1, n.load))) * full,
           c: 1,
         });
+      }
       if (n.load) return;
-      const a = p ? atan2(n.y - p.y, n.x - p.x) : 0;
+      const bud = u >= 1 ? 1 : open((born - 1) / BUD * 1.25),
+        bloom = u >= 1 ? 1 : open((born - 1) / BUD * 1.25 - 0.25);
+      if (bud <= 0) return;
+      const a = (p ? atan2(e.y - p.y, e.x - p.x) : 0) + (t == null ? 0 : 0.22 * sin(2 * TAU * t + i));
       const length = unit * q.p.size * (R.page ? 1 : 0.67);
       for (const side of [-1, 1])
-        leaves.push({ P: [leaf(n.x, n.y, a + side * 0.58, length, length * 0.25)], c: side < 0 ? 3 : 4 });
-      leaves.push({
-        L: [
-          [n.x, n.y],
-          [n.x + 0.1, n.y],
-        ],
-        w: length * 0.45,
-        c: 2,
-      });
+        leaves.push({
+          P: [leaf(e.x, e.y, a + side * 0.58 * bud, length * bud, length * 0.25 * bud)],
+          c: side < 0 ? 3 : 4,
+        });
+      if (bloom > 0) leaves.push({ L: [[e.x, e.y], [e.x + 0.1, e.y]], w: length * 0.45 * bloom, c: 2 });
     });
+    return [...dots, ...stems, ...leaves];
+  }
+  function gen(q, R, look) {
+    const { nodes, seeds } = tree(q, R);
+    const rule = seeds.map(s => ({ dot: [s.x, s.y] }));
     return {
-      layers: [{ items: [...dots, ...stems, ...leaves] }],
+      layers: [{ items: figures(q, R, 1, look?.t), play: u => figures(q, R, u) }],
       rule,
       ruleName: 'seed positions',
       clip: true,
@@ -271,6 +310,7 @@
       knob('size', 'Leaf size', 6, 24, 16),
     ],
     parts: { grow, garden },
+    live: 'Sway in the wind',
     gen,
     how: () => [
       'Each seed pulls its closest branch within reach. A branch grows a step in the combined direction. Nearby seeds stop pulling. If growth stalls, increase Reach or reduce Stop distance.',

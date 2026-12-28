@@ -160,7 +160,6 @@
     const card = R.page && R.box[2] - R.box[0] === 236 && R.box[3] - R.box[1] === 236;
     const s = simulate(q, R, look.quick && !card);
     const shapes = contours(s, R, s.initial, 0.35);
-    const items = [];
     const bands = [
       [0.06, 3],
       [0.16, 0],
@@ -168,10 +167,17 @@
       [0.29, 2],
       [0.36, 4],
     ];
-    for (const [threshold, c] of bands) {
-      const P = contours(s, R, s.b, threshold);
-      if (P.length) items.push({ P, c });
-    }
+    const pools = s =>
+      bands.map(([threshold, c]) => ({ P: contours(s, R, s.b, threshold), c })).filter(i => i.P.length);
+    const items = pools(s);
+    // Play the reaction itself again, from the first ink to the last round.
+    let film = null;
+    const play = u => {
+      const target = round(q.p.time * u);
+      if (!film || film.rounds > target) film = begin(q, R);
+      advance(film, target - film.rounds);
+      return [...(R.page ? [] : [{ P: R.rings, c: 2 }]), ...pools(film)];
+    };
     let lo = 1,
       hi = 0;
     for (const i of s.active) {
@@ -185,7 +191,7 @@
     const outline = items.at(-1)?.c === 1 ? 0 : 1;
     if (guide) for (const L of shapes) items.push({ L, w: s.step * 0.35, c: outline, closed: true });
     return {
-      layers: [{ items }],
+      layers: [guide ? { items } : { items, play }],
       clip: true,
       rule: shapes.map(L => ({ L, closed: true })),
       ruleName: 'starting ink',
