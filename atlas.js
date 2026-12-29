@@ -2175,6 +2175,7 @@
     const id = v => typeof v == 'string' && /^[a-z0-9]{1,24}$/.test(v);
     if (id(q.img)) z.img = q.img;
     if (q.f === 'stereo' && id(q.texture)) z.texture = q.texture;
+    if (q.f === 'stereo' && id(q.mesh)) z.mesh = q.mesh;
     if (id(q.tint)) z.tint = q.tint;
     if (q.fig) {
       z.fig = TL.cleanFigure(q.fig);

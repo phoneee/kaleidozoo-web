@@ -24,6 +24,7 @@ importScripts(
   'photo.js',
   'tiles.js',
   'figures.js',
+  'instruments.js',
   'art.js',
   'idea-drum.js',
   'idea-metamorph.js',
@@ -32,11 +33,12 @@ importScripts(
   'atlas.js',
 );
 self.atlasLoud = true;
-self.onmessage = ({ data: { q, l, region, im, tint, pal, bitmapOK, split } }) => {
+self.onmessage = ({ data: { q, l, region, im, tint, mesh, pal, bitmapOK, split } }) => {
   const { D, w, h, x0, y0, page } = region,
     R = Region.sampled(D, w, h, x0, y0, page);
   if (im) Atlas.album.set(q.img, { im, read: Picture.read(im) });
   if (tint) Atlas.album.set(q.tint, { im: tint, read: Picture.read(tint) });
+  if (mesh) Atlas.album.set(q.mesh, { mesh });
   const solveOnly = /^(mini|txt|cloth|pic)$/.test(q.p.tex);
   postMessage({
     stage: { knot: 'Weaving strands…', morph: 'Fitting tiles…', stereo: 'Building depth…', words: 'Shaping letters…', drum: 'Settling waves…' }[

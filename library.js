@@ -213,12 +213,12 @@
       revive(
         Object.fromEntries(
           Object.entries(s.src)
-            .slice(0, 4)
+            .slice(0, 5)
             .filter(
               ([k, u]) =>
                 /^[a-z0-9]{1,24}$/.test(k) &&
                 typeof u == 'string' &&
-                /^data:image\/(png|jpeg|webp);base64,/.test(u) &&
+                (/^data:image\/(png|jpeg|webp);base64,/.test(u) || u.startsWith(Solids.HEAD)) &&
                 u.length < 3e6,
             ),
         ),
@@ -931,7 +931,7 @@
         const sheet = q.f === 'stereo' && album.get(q.texture || q.img)?.canvas,
           style = glyphs ? { ...l, layout: glyphs.layout } : sheet ? { ...l, aspect: sheet.width / sheet.height } : l;
         const bitmapOK = !!root.ImageBitmapRenderingContext;
-        worker.postMessage({ q, l: style, pal, region, bitmapOK, split: !!S.b, im: album.get(q.img)?.im, tint: album.get(q.tint)?.im },
+        worker.postMessage({ q, l: style, pal, region, bitmapOK, split: !!S.b, im: album.get(q.img)?.im, tint: album.get(q.tint)?.im, mesh: album.get(q.mesh)?.mesh },
           glyphs?.buffers || []);
       }).catch(error => {
         // It spoke, so it runs: this is a fault in the drawing itself.
@@ -1277,6 +1277,7 @@
       if (q.f === 'stereo') {
         if (q.k === 'photo' && !album.has(q.img)) return true;
         if (q.p.tex === 'pic' && !album.has(q.texture || q.img)) return true;
+        if (q.k === 'thing' && q.p.thing === 'file' && !album.has(q.mesh)) return true;
       } else if ((needsPic(q) || (q.f == 'mine' && q.k != 'found')) && !album.has(q.img)) return true;
       if (q.f != 'mine' && q.tint && !album.has(q.tint)) return true;
       return q.fig?.img && !album.has(q.fig.img);
@@ -1301,6 +1302,12 @@
   const cordOf = () => ui.mm || 5;
   const needsPic = q => A.by[q.f].idea && (q.k == 'photo' || q.p.tex == 'pic');
   function pictureControls(q) {
+    const model = q.f === 'stereo' && q.k === 'thing' && q.p.thing === 'file'
+      ? `<div class="mine"><button type="button" class="${album.has(q.mesh) ? '' : 'main'}" data-l="model">${album.has(q.mesh) ? 'Open another model' : 'Open a model'}</button><p class="note">An OBJ file, the plain format of most 3D programs. It stays on this device.</p></div>`
+      : '';
+    return model + pictureChoice(q);
+  }
+  function pictureChoice(q) {
     if (!needsPic(q)) return '';
     if (q.f !== 'stereo') return `<div class="mine"><button type="button" class="${album.get(q.img) ? '' : 'main'}" data-l="ideapic">${album.get(q.img) ? 'Choose another picture' : 'Choose a picture'}</button><p class="note">It stays on this device.</p></div>`;
     const choose = (button, id, label) =>
@@ -2039,7 +2046,7 @@ ${isLong() ? '' : `<section class="knobs"><h2>Ready to use</h2><div class="files
       const q = P();
       if (q.f !== 'stereo') return;
       const textures = A.by.stereo.more.find(n => n.k === 'tex').list;
-      q.p.tex = pick(textures.filter(([id]) => id !== q.p.tex && id !== 'pic'))[0];
+      q.p.tex = pick(textures.filter(([id]) => id !== q.p.tex && id !== 'pic' && A.by.stereo.more.find(n => n.k === 'tex').can(q, id)))[0];
       change();
     },
     lightArt() {
@@ -2051,6 +2058,22 @@ ${isLong() ? '' : `<section class="knobs"><h2>Ready to use</h2><div class="files
     texturepic() {
       asking = 'texture';
       $('lphoto').click();
+    },
+    model() {
+      if (!modelFile) {
+        modelFile = document.createElement('input');
+        modelFile.type = 'file';
+        modelFile.id = 'model';
+        modelFile.accept = '.obj,model/obj,text/plain';
+        modelFile.hidden = true;
+        modelFile.onchange = () => {
+          const f = modelFile.files[0];
+          modelFile.value = '';
+          takeModel(f);
+        };
+        document.body.append(modelFile);
+      }
+      modelFile.click();
     },
     ideapic() {
       asking = 'idea';
@@ -2129,6 +2152,7 @@ ${isLong() ? '' : `<section class="knobs"><h2>Ready to use</h2><div class="files
       if (was.tint) q.tint = was.tint;
       if (A.by[was.f].idea && was.img) q.img = was.img;
       if (was.f === 'stereo' && was.texture) q.texture = was.texture;
+      if (was.f === 'stereo' && was.mesh) q.mesh = was.mesh;
       if (was.fx) q.fx = was.fx;
       if (A.by[was.f].idea) {
         const first = A.by[was.f].apart && A.start(was.f, was.k).p; // a control that was not touched starts where the new kind has it
@@ -2460,8 +2484,8 @@ ${isLong() ? '' : `<section class="knobs"><h2>Ready to use</h2><div class="files
         if (n.k != 'turn' || Math.random() < 0.25)
           if (n.path) {
             if (Math.random() < 0.7) q.p[n.k] = newRoad(n, clamp(q.p[n.k].length, 2, 6));
-          } else if (n.text || n.k == 'move') {
-            /* words and movement stay as they are */
+          } else if (n.text || n.k == 'move' || (q.f === 'stereo' && /^(see|cross|help)$/.test(n.k))) {
+            /* words, movement and the way of looking stay as they are */
           } else if (q.f === 'stereo' && (n.k === 'alpha' || n.k === 'channel')) {
             // Keep the chosen depth source and its visibility.
           } else if (/^(lag|turns|rag|amp|light|warm|about|nod)$/.test(n.k)) {
@@ -2469,7 +2493,8 @@ ${isLong() ? '' : `<section class="knobs"><h2>Ready to use</h2><div class="files
               q.p[n.k] = clamp(round((n.a + Math.random() * (n.b - n.a)) / n.step) * n.step, n.a, n.b);
           } else if (n.ck) q.p[n.k] = Math.random() < 0.3;
           else if (n.list) {
-            if (n.k != 'tex' || q.p.tex != 'pic') q.p[n.k] = pick(n.list.filter(l => l[0] != 'pic'))[0];
+            if ((n.k != 'tex' || q.p.tex != 'pic') && q.p[n.k] != 'file')
+              q.p[n.k] = pick(n.list.filter(l => l[0] != 'pic' && l[0] != 'file' && (!n.can || n.can(q, l[0]))))[0];
           } else if (n.k == 'bend') q.p.bend = Math.random() < 0.8 ? 1 : 0.6;
           else if (n.k == 'free') q.p.free = Math.random() < 0.7 ? 0 : 1;
           else if (n.k == 'deep') q.p.deep = 0.5 + 0.4 * Math.random();
@@ -2567,7 +2592,7 @@ ${isLong() ? '' : `<section class="knobs"><h2>Ready to use</h2><div class="files
         s.a.p.back = Math.random() < 0.5 ? 'flat' : pick(f('back'));
         s.a.p.mini = pick(f('mini'));
         s.a.p.cloth = pick(f('cloth'));
-        s.a.p.thing = pick(A.by.stereo.extra.thing[0].list)[0];
+        s.a.p.thing = pick(A.by.stereo.extra.thing[0].list.filter(l => l[0] != 'file'))[0];
         return 'shape';
       },
       ...[0, 1, 2].map(() => s => {
@@ -2845,6 +2870,10 @@ ${isLong() ? '' : `<section class="knobs"><h2>Ready to use</h2><div class="files
       DO.texturepic();
       return;
     }
+    if (k === 'p.thing' && v === 'file' && !album.has(P().mesh)) {
+      DO.model();
+      return;
+    }
     if (/^(p|fx|st)\./.test(k)) {
       setP(k, v);
       change();
@@ -3060,6 +3089,11 @@ ${isLong() ? '' : `<section class="knobs"><h2>Ready to use</h2><div class="files
       url: clear ? t.toDataURL('image/webp', 0.86) : t.toDataURL('image/jpeg', 0.82),
     });
     if (clear && !album.get(k).url.startsWith('data:image/webp')) album.get(k).url = t.toDataURL('image/png');
+    return keep(null, k);
+  }
+  function keep(one, k = 'p' + Date.now().toString(36) + floor(Math.random() * 1296).toString(36)) {
+    // the album holds a few things: one that is not in use makes room
+    if (one) album.set(k, one);
     if (album.size > 9)
       for (const o of album.keys())
         if (o != k && o != DEMO && !used().includes(o)) {
@@ -3072,7 +3106,7 @@ ${isLong() ? '' : `<section class="knobs"><h2>Ready to use</h2><div class="files
     S
       ? [S.a, S.b, ...[...visit.values()].map(v => v.q)]
           .filter(Boolean)
-          .flatMap(q => [q.img, q.texture, q.tint, q.fig && q.fig.img])
+          .flatMap(q => [q.img, q.texture, q.mesh, q.tint, q.fig && q.fig.img])
           .filter(Boolean)
       : [];
   async function decode(b) {
@@ -3120,6 +3154,7 @@ ${isLong() ? '' : `<section class="knobs"><h2>Ready to use</h2><div class="files
   async function take(b, what = 'pattern') {
     // b: a file; what: what the picture is for
     if (!b) return '';
+    if (/\.obj$/i.test(b.name || '')) return takeModel(b);
     if (!open_) {
       present(fresh('mine'), 0);
       what = 'pattern';
@@ -3158,6 +3193,35 @@ ${isLong() ? '' : `<section class="knobs"><h2>Ready to use</h2><div class="files
     if (m.s.close) m.s.close();
     useIt(what);
     return now;
+  }
+  let modelFile = null;
+  async function takeModel(b) {
+    // a solid thing from a file, to be hidden in depth
+    if (!b) return '';
+    const request = ++opening;
+    let mesh;
+    try {
+      if (b.size > 4e7) throw Error('too large');
+      mesh = Solids.obj(await b.text());
+    } catch (e) {
+      complain(
+        e.message == 'too large'
+          ? 'That model is larger than 40 MB. Make it smaller in the program it comes from.'
+          : 'That file has no faces that can be read. Save the model as a plain OBJ file.',
+      );
+      return '';
+    }
+    if (request != opening) return '';
+    $('lerr').hidden = true;
+    const id = keep({ mesh, url: Solids.pack(mesh) });
+    if (!open_) present(fresh('stereo', 'thing'), 0);
+    else if (P().f != 'stereo') turnTo({ ...S, [S.b && ui.part == 'b' ? 'b' : 'a']: A.start('stereo', 'thing') });
+    else if (P().k != 'thing') DO.kind('thing');
+    const q = P();
+    q.mesh = id;
+    q.p.thing = 'file';
+    change({ grow: true });
+    return id;
   }
   function useIt(what) {
     const id = now,
@@ -3331,11 +3395,14 @@ ${isLong() ? '' : `<section class="knobs"><h2>Ready to use</h2><div class="files
       if (album.has(k) || restoring.has(k)) continue;
       restoring.set(k, u);
       (async () => {
-        const t = atob(u.slice(u.indexOf(',') + 1)),
-          B = new Uint8Array(t.length);
-        for (let i = 0; i < t.length; i++) B[i] = t.charCodeAt(i);
-        const m = await decode(new Blob([B], { type: u.slice(5, u.indexOf(';')) }));
-        enter(m.s, m.w, m.h, k);
+        if (u.startsWith(Solids.HEAD)) album.set(k, { mesh: Solids.unpack(u), url: u });
+        else {
+          const t = atob(u.slice(u.indexOf(',') + 1)),
+            B = new Uint8Array(t.length);
+          for (let i = 0; i < t.length; i++) B[i] = t.charCodeAt(i);
+          const m = await decode(new Blob([B], { type: u.slice(5, u.indexOf(';')) }));
+          enter(m.s, m.w, m.h, k);
+        }
         restoring.delete(k);
         if (open_ && used().includes(k)) {
           made.clear();
@@ -3354,7 +3421,7 @@ ${isLong() ? '' : `<section class="knobs"><h2>Ready to use</h2><div class="files
       src = {};
     for (const q of [o.a, o.b])
       if (q)
-        for (const k of [q.img, q.texture, q.tint, q.fig && q.fig.img])
+        for (const k of [q.img, q.texture, q.mesh, q.tint, q.fig && q.fig.img])
           if (k && k != DEMO && (album.has(k) || restoring.has(k))) src[k] = album.get(k)?.url || restoring.get(k);
     if (Object.keys(src).length) o.src = src;
     return o;

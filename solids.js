@@ -1,6 +1,7 @@
 /* Solid things, told as distances and looked at along straight rays: how near is the surface at every place?
    Adapted from subjects.js in KilledByAPixel/stereogram, Copyright (c) 2026 Frank Force, MIT licence (see THIRD_PARTY.md).
-   Changed here: things can be turned, ball, ring and cube are new, and what comes out is one square map. */
+   Changed here: things can be turned, ball, ring and cube are new, and what comes out is one square map.
+   Woven things, knots in space and models from a file are our own: they are not marched but laid down point by point. */
 (function (root) {
   'use strict';
   const { sin, cos, abs, max, min, atan2, sqrt, cbrt, PI } = Math;
@@ -312,14 +313,192 @@
     return out;
   }
 
+  /* ---------- woven things, and a model from a file: every point is laid down, and the nearest one stays ---------- */
+  const node = typeof module != 'undefined' && module.exports;
+  // name, how the first studio builds it, how thick a cord is, how it is held
+  const WOVEN = {
+    basket: ['Woven ball', 'weave', { geo: 'ball', ball: '3,5' }, 0.105, [0.35, 0.3, 0]],
+    wreath: ['Woven ring', 'weave', { geo: 'torus', a: 12, b: 6 }, 0.052, [0.75, 0.2, 0]],
+    urn: ['Woven vase', 'weave', { geo: 'model', model: 'vase' }, 0.036, [0.3, 0.2, 0]],
+    coil: ['Knot in space', 'knots', { kind: 'torus', view: 'space', tp: 3, tq: 7 }, 0.085, [0.45, 0, 0]],
+    cable: ['Cable', 'knots', { kind: 'cable', view: 'space', bp: 2, bq: 3, cm: 3, ck: 5 }, 0.07, [0.4, 0, 0]],
+  };
+  const cords = new Map();
+  function cordsOf(name) {
+    if (cords.has(name)) return cords.get(name);
+    const [, tool, d, r] = WOVEN[name],
+      I = (node ? require('../studio/instruments.js') : root.Instruments).INS[tool],
+      s = I.build(I.clean({ ...I.fresh(), ...d })),
+      // over and under stand a whole cord apart. y and z change sides: up is up here
+      L = s.strands.map(z =>
+        z.pts.map((p, i) => {
+          const N = s.ball ? p : z.nrm && z.nrm[i],
+            h = N && z.hgt ? z.hgt[i] * r : 0;
+          return N ? [p[0] + N[0] * h, -p[1] - N[1] * h, -p[2] - N[2] * h] : [p[0], -p[1], -p[2]];
+        }),
+      ),
+      far = max(...L.flat().map(p => hypot(...p))) + r,
+      C = { L: L.map(P => P.map(p => p.map(v => v / far))), closed: s.strands.map(z => z.closed !== false), r: r / far };
+    cords.set(name, C);
+    return C;
+  }
+  function onto(n, tilt) {
+    // -> from the thing to the map: the way back of `view` in marchSubject
+    const [sa, sb, sc] = tilt.map(sin),
+      [ca, cb, cc] = tilt.map(cos),
+      size = n * 0.46;
+    return ([x, y, z]) => {
+      const u = x * cb + z * sb,
+        w = z * cb - x * sb,
+        v = y * ca - w * sa;
+      return [n / 2 + (u * cc - v * sc) * size, n / 2 - (v * cc + u * sc) * size, w * ca + y * sa];
+    };
+  }
+  function layCords(C, n, tilt) {
+    const out = new Float32Array(n * n).fill(-9),
+      put = onto(n, tilt),
+      size = n * 0.46,
+      R = C.r * size;
+    C.L.forEach((P, s) => {
+      const Q = P.map(put);
+      for (let i = C.closed[s] ? 0 : 1; i < Q.length; i++) {
+        const a = Q[(i || Q.length) - 1],
+          b = Q[i],
+          m = Math.ceil(hypot(b[0] - a[0], b[1] - a[1], (b[2] - a[2]) * size)) || 1;
+        for (let k = 0; k < m; k++) {
+          const t = k / m,
+            x = a[0] + (b[0] - a[0]) * t,
+            y = a[1] + (b[1] - a[1]) * t,
+            z = a[2] + (b[2] - a[2]) * t;
+          for (let j = max(0, Math.ceil(y - R - 0.5)); j < n && j + 0.5 <= y + R; j++)
+            for (let e = max(0, Math.ceil(x - R - 0.5)); e < n && e + 0.5 <= x + R; e++) {
+              const d = R * R - (e + 0.5 - x) ** 2 - (j + 0.5 - y) ** 2;
+              if (d < 0) continue;
+              const h = z + sqrt(d) / size;
+              if (h > out[j * n + e]) out[j * n + e] = h;
+            }
+        }
+      }
+    });
+    return out;
+  }
+  function layFaces({ V, F }, n, tilt) {
+    const out = new Float32Array(n * n).fill(-9),
+      put = onto(n, tilt),
+      Q = Array.from({ length: V.length / 3 }, (_, i) => put([V[3 * i], V[3 * i + 1], V[3 * i + 2]]));
+    for (let f = 0; f < F.length; f += 3) {
+      const [a, b, c] = [Q[F[f]], Q[F[f + 1]], Q[F[f + 2]]],
+        all = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+      if (abs(all) < 1e-9) continue; // seen from its edge
+      const x1 = max(a[0], b[0], c[0]),
+        y1 = max(a[1], b[1], c[1]);
+      for (let j = max(0, Math.ceil(min(a[1], b[1], c[1]) - 0.5)); j < n && j + 0.5 <= y1; j++)
+        for (let i = max(0, Math.ceil(min(a[0], b[0], c[0]) - 0.5)); i < n && i + 0.5 <= x1; i++) {
+          const x = i + 0.5,
+            y = j + 0.5,
+            v = ((x - a[0]) * (c[1] - a[1]) - (y - a[1]) * (c[0] - a[0])) / all,
+            w = ((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0])) / all;
+          if (v < -1e-6 || w < -1e-6 || v + w > 1 + 1e-6) continue;
+          const h = a[2] + v * (b[2] - a[2]) + w * (c[2] - a[2]);
+          if (h > out[j * n + i]) out[j * n + i] = h;
+        }
+    }
+    return out;
+  }
+  const MOST = 12000; // triangles that are kept: more would not be seen in a stereogram
+  function obj(text) {
+    // the points and faces of a Wavefront OBJ file, as a thing that fits in a unit ball; nothing else in it is used
+    const P = [];
+    let F = [];
+    for (const l of text.split('\n')) {
+      const w = l.trim().split(/\s+/);
+      if (w[0] == 'v') P.push([+w[1], +w[2], +w[3]]);
+      else if (w[0] == 'f') {
+        const f = w.slice(1).map(x => {
+          const i = parseInt(x);
+          return i < 0 ? P.length + i : i - 1;
+        });
+        for (let i = 2; i < f.length; i++) F.push(f[0], f[i - 1], f[i]);
+      }
+    }
+    if (!F.length || F.some(i => !P[i]) || P.some(p => !p.every(Number.isFinite))) throw Error('no faces');
+    const lo = [Infinity, Infinity, Infinity],
+      hi = [-Infinity, -Infinity, -Infinity];
+    for (const i of F)
+      P[i].forEach((v, k) => {
+        lo[k] = min(lo[k], v);
+        hi[k] = max(hi[k], v);
+      });
+    const c = lo.map((v, k) => (v + hi[k]) / 2);
+    let r = 0;
+    for (const i of F) r = max(r, hypot(P[i][0] - c[0], P[i][1] - c[1], P[i][2] - c[2]));
+    if (!(r > 0)) throw Error('no size');
+    const at = P.map(p => p.map((v, k) => ((v - c[k]) / r) * 0.98));
+    // Points that share a small box become one, in larger boxes until few enough faces are left.
+    for (let g = 1024; ; g = g > 128 ? g / 2 : g * 0.8) {
+      const box = new Map(),
+        V = [],
+        G = [];
+      for (let f = 0; f < F.length; f += 3) {
+        const t = [0, 1, 2].map(k => {
+          const p = at[F[f + k]],
+            key = p.map(v => Math.round(v * g)).join();
+          if (!box.has(key)) {
+            box.set(key, V.length / 3);
+            V.push(...p);
+          }
+          return box.get(key);
+        });
+        if (t[0] != t[1] && t[1] != t[2] && t[2] != t[0]) G.push(...t);
+        if (G.length > 3 * MOST) break;
+      }
+      if (G.length > 3 * MOST) continue;
+      if (!G.length) throw Error('no faces');
+      return { V: Float32Array.from(V), F: Uint16Array.from(G) };
+    }
+  }
+  const HEAD = 'data:model/x-depth;base64,';
+  function pack({ V, F }) {
+    // short enough to be saved with a drawing: how many points, the points, the faces
+    const A = new Uint16Array(1 + V.length + F.length);
+    A[0] = V.length / 3;
+    V.forEach((v, i) => (A[1 + i] = Math.round((v + 1) * 32767)));
+    A.set(F, 1 + V.length);
+    const B = new Uint8Array(A.length * 2);
+    A.forEach((v, i) => {
+      B[2 * i] = v & 255;
+      B[2 * i + 1] = v >> 8;
+    });
+    let s = '';
+    for (let i = 0; i < B.length; i += 8192) s += String.fromCharCode(...B.subarray(i, i + 8192));
+    return HEAD + btoa(s);
+  }
+  function unpack(url) {
+    const s = atob(url.slice(HEAD.length)),
+      A = Uint16Array.from({ length: s.length >> 1 }, (_, i) => s.charCodeAt(2 * i) + 256 * s.charCodeAt(2 * i + 1)),
+      n = A[0],
+      V = Float32Array.from(A.subarray(1, 1 + 3 * n), v => v / 32767 - 1),
+      F = A.slice(1 + 3 * n);
+    if (V.length != 3 * n || !F.length || F.length % 3 || F.length > 3 * MOST || F.some(i => i >= n)) throw Error('not a model');
+    return { V, F };
+  }
+
   const spans = new Map(),
     maps = new Map();
   // -> a map of n by n places: 0 where there is nothing, 0.25 to 1 from far to near. about and nod turn the thing
-  function depth(name, n, about = 0, nod = 0) {
+  // own: { id, V, F }, the model that is seen when the name is 'file'
+  function depth(name, n, about = 0, nod = 0, own = null) {
+    if (name == 'file') name = own ? 'file ' + own.id : 'ball';
     const key = [name, n, about.toFixed(3), nod.toFixed(3)].join();
     if (maps.has(key)) return maps.get(key);
     const s = SUBJECTS[name] || SUBJECTS.ball,
-      out = marchSubject(s, n, n, about, nod);
+      w = WOVEN[name],
+      [x, y, z] = w ? w[4] : [0, 0, 0],
+      out = w
+        ? layCords(cordsOf(name), n, [x + nod, y + about, z])
+        : name.startsWith('file ')
+          ? layFaces(own, n, [nod, about, 0])
+          : marchSubject(s, n, n, about, nod);
     let lo = 1,
       hi = -1;
     for (const z of out)
@@ -338,7 +517,14 @@
     maps.set(key, out);
     return out;
   }
-  const O = { LIST: Object.entries(SUBJECTS).map(([k, s]) => [k, s.name]), depth };
-  if (typeof module != 'undefined' && module.exports) module.exports = O;
+  const O = {
+    LIST: [...Object.entries(SUBJECTS).map(([k, s]) => [k, s.name]), ...Object.entries(WOVEN).map(([k, w]) => [k, w[0]])],
+    depth,
+    obj,
+    pack,
+    unpack,
+    HEAD,
+  };
+  if (node) module.exports = O;
   else root.Solids = O;
 })(typeof globalThis != 'undefined' ? globalThis : this);

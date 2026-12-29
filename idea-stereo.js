@@ -106,7 +106,14 @@
       wave = p.move == 'waves' ? turn : 0;
     let f;
     if (q.k == 'thing') {
-      const M = SO.depth(p.thing, n, (p.about * PI) / 180 + (p.move == 'turn' ? turn : 0), (p.nod * PI) / 180),
+      const own = p.thing == 'file' && album && album.get(q.mesh),
+        M = SO.depth(
+          p.thing,
+          n,
+          (p.about * PI) / 180 + (p.move == 'turn' ? turn : 0),
+          (p.nod * PI) / 180,
+          own && own.mesh && { id: q.mesh, ...own.mesh },
+        ),
         k = (n * unit) / 2 / p.big;
       f = (x, y) => {
         const u = (x - m[0]) * k + n / 2 - 0.5,
@@ -200,6 +207,84 @@
     return A;
   }
 
+  /* ---------- two pictures, one for each eye: through red and cyan glasses, or side by side ---------- */
+  // lines are tied to the single picture, so they have no other way to be seen
+  const eyes = q => (isLine(q.p.tex) ? 'one' : q.p.see || 'one');
+  // where the thing stands in one half of the sheet, and the same thing told for both halves
+  function half(q, R, box) {
+    const w = (box[2] - box[0]) / 4,
+      c = (box[0] + box[2]) / 2,
+      one = [c - w, box[1], c + w, box[3]];
+    return { one, R: R.page ? { ...R, box: one } : R, both: z => (x, y) => z(x < c ? x + w : x - w, y) };
+  }
+  function pairRow(z, W, far, deep, out, a, b, near) {
+    // The left eye sees the texture as it is. The right eye finds every place of it a little shifted, and the nearest one wins.
+    const go = d => (far * MU * d) / (2 - MU * d),
+      rest = go(deep) / 2, // half of the depth lies behind the paper and half before it
+      to = l => round(l + rest - go(z[l]));
+    near.fill(-1);
+    for (let l = 0; l < W; l++) {
+      out[a + l] = l;
+      const r = to(l),
+        end = l < W - 1 && to(l + 1) == r + 2 ? r + 1 : r; // a slope may leave one place open
+      for (let x = max(0, r); x <= end && x < W; x++)
+        if (z[l] > near[x]) {
+          near[x] = z[l];
+          out[b + x] = l;
+        }
+    }
+    // What only the right eye sees belongs to the farther side. The texture there is folded over.
+    for (let x = 0; x < W; x++) {
+      if (near[x] >= 0) continue;
+      let e = x;
+      while (e < W && near[e] < 0) e++;
+      const right = e < W && (x == 0 || near[e] < near[x - 1]),
+        from = right ? out[b + e] : x ? out[b + x - 1] : 0;
+      for (let i = x; i < e; i++) out[b + i] = clamp(right ? from + e - i : from - (i - x + 1), 0, W - 1);
+      x = e;
+    }
+  }
+  function glasses(D, N, H) {
+    // Red lets the left picture through, cyan the right one. Both eyes must find the same light and dark,
+    // so tones are spread out and only the cyan half keeps some colour.
+    const W = N / 2,
+      out = new Uint8ClampedArray(4 * W * H),
+      tone = e => 0.3 * D[e] + 0.59 * D[e + 1] + 0.11 * D[e + 2];
+    let lo = 255,
+      hi = 0;
+    for (let e = 0; e < D.length; e += 28) {
+      const v = tone(e);
+      lo = min(lo, v);
+      hi = max(hi, v);
+    }
+    const k = hi - lo > 8 ? 215 / (hi - lo) : 1,
+      up = hi - lo > 8 ? 20 - lo * k : 0;
+    for (let j = 0, o = 0; j < H; j++)
+      for (let x = 0; x < W; x++, o += 4) {
+        const l = 4 * (j * N + x),
+          r = l + 4 * W,
+          v = tone(r);
+        out[o] = tone(l) * k + up;
+        out[o + 1] = v * k + up + 0.45 * (D[r + 1] - v);
+        out[o + 2] = v * k + up + 0.45 * (D[r + 2] - v);
+        out[o + 3] = 255;
+      }
+    return out;
+  }
+  function covering(pic, w, h, ground) {
+    // the picture itself, as large as the sheet
+    const s = pic.canvas,
+      c = document.createElement('canvas'),
+      x = c.getContext('2d', { willReadFrequently: true }),
+      z = max(w / s.width, h / s.height);
+    c.width = w;
+    c.height = h;
+    x.fillStyle = ground;
+    x.fillRect(0, 0, w, h);
+    x.drawImage(s, (w - s.width * z) / 2, (h - s.height * z) / 2, s.width * z, s.height * z);
+    return { data: x.getImageData(0, 0, w, h).data, height: h };
+  }
+
   /* ---------- one row: which place looks like which ---------- */
   function weaveRow(z, W, eye, out, L, Rr, row, cross) {
     // z: depth of every place. out[x]: the place of the texture that is seen here (0 .. far)
@@ -269,10 +354,18 @@
       H = round((box[3] - box[1]) * k),
       far = max(8, round(o.repeat * k)),
       eye = 2 * far,
-      u = new Uint16Array(W * H),
+      N = o.two ? 2 * W : W, // with two pictures each row holds both, side by side
+      u = new Uint16Array(N * H),
       e = max(1, round(far * 0.025)),
-      glow = o.light ? new Float32Array(W * H) : null,
-      near = o.warm ? new Float32Array(W * H) : null,
+      glow = o.light ? new Float32Array(N * H) : null,
+      near = o.warm ? new Float32Array(N * H) : null,
+      a = o.two && o.cross ? W : 0, // where the picture for the left eye begins
+      put = (out, j) => {
+        for (let x = 0; x < W; x++) {
+          out[j * N + a + x] = T[0][x];
+          out[j * N + W - a + x] = T[0][u[j * N + W - a + x]];
+        }
+      },
       L = new Int32Array(W),
       R = new Int32Array(W),
       T = Array.from({ length: 5 }, () => new Float32Array(W)),
@@ -291,7 +384,8 @@
     for (let j = 0; j < H; j++) {
       if (j % 64 == 0) o.progress?.(j / H);
       const z = glow ? get(j) : row(j);
-      weaveRow(z, W, eye, u.subarray(j * W, j * W + W), L, R, j, o.cross);
+      if (o.two) pairRow(z, W, far, o.deep, u.subarray(j * N, j * N + N), a, W - a, T[1]);
+      else weaveRow(z, W, eye, u.subarray(j * W, j * W + W), L, R, j, o.cross);
       if (glow) {
         // light from above on the left. Both eyes must see it alike, so it is shared out along every chain of ties
         const up = get(j - e),
@@ -302,15 +396,18 @@
             dy = clamp((dn[x] - up[x]) * s * 0.5, -2.5, 2.5);
           T[0][x] = 1.3 * ((0.45 * dx + 0.65 * dy + 0.62) / sqrt(1 + dx * dx + dy * dy) - 0.62) + 0.75 * (z[x] - 0.3);
         }
-        share(T, W, L, R, 0.8, glow, j * W);
+        if (o.two) put(glow, j);
+        else share(T, W, L, R, 0.8, glow, j * W);
         kept.delete(j - e - 1);
       }
       if (near) {
         T[0].set(z);
-        share(T, W, L, R, 0.6, near, j * W);
+        if (o.two) put(near, j);
+        else share(T, W, L, R, 0.6, near, j * W);
       }
     }
-    return { W, H, u, far, k, glow, near };
+    // two pictures need no repeat: the texture is as wide as one of them
+    return { W: N, H, u, far: o.two ? W : far, step: far, k, glow, near };
   }
   function share([want, a, an, b, bn], W, L, R, hold, out, o) {
     // the smoothest value along each chain: one sweep each way (after weaveRow in KilledByAPixel/stereogram, MIT)
@@ -594,7 +691,8 @@
     x.fillRect(0, 0, far, H);
     if (p.tex == 'cloth') {
       const C = W_.CLASSIC.find(c => c[0] == p.cloth) || W_.CLASSIC[0],
-        m = max(1, round(far / (p.grain * k * 15))),
+        // two pictures of an even cloth fit again one step away, so there the steps are longer than the shifts
+        m = max(1, round(far / (p.grain * k * (eyes(q) == 'one' ? 15 : 32)))),
         s0 = 100,
         z = far / m / C[3](s0)[0][0],
         [a, b] = C[3](s0),
@@ -722,14 +820,14 @@
     knobs: [
       { k: 'deep', label: 'Depth', a: 0.1, b: 1, step: 0.01, d: 0.7 },
       { k: 'alpha', label: 'Fade into the background', a: 0, b: 1, step: 0.01, d: 1 },
-      { k: 'rep', label: 'Repeats across', a: 5, b: 14, step: 1, d: 8 },
+      { k: 'rep', label: 'Repeats across', a: 5, b: 14, step: 1, d: 8, when: q => eyes(q) == 'one' },
       { k: 'grain', label: 'Grain', a: 1.5, b: 12, step: 0.5, d: 3 },
     ],
     extra: {
       steps: [{ k: 'steps', label: 'Steps', a: 2, b: 8, step: 1, d: 4 }],
       waves: [{ k: 'steps', label: 'Waves', a: 2, b: 8, step: 1, d: 4 }],
       thing: [
-        { k: 'thing', label: 'Which', list: SO.LIST, d: 'duck' },
+        { k: 'thing', label: 'Which', list: [...SO.LIST, ['file', 'Your own model']], d: 'duck' },
         { k: 'big', label: 'Size', a: 0.4, b: 1.4, step: 0.01, d: 0.95 },
         { k: 'about', label: 'Turn', a: -180, b: 180, step: 1, d: 0, unit: '°' },
         { k: 'nod', label: 'Nod', a: -90, b: 90, step: 1, d: 0, unit: '°' },
@@ -785,6 +883,7 @@
           ...LINES,
           ['pic', 'Your picture'],
         ],
+        can: (q, v) => eyes(q) == 'one' || !isLine(v),
         shown: true,
       },
       {
@@ -801,7 +900,7 @@
         d: 'repeat',
         list: [['repeat', 'Repeat'], ['once', 'Single picture']],
         shown: true,
-        when: q => q.p.tex === 'pic',
+        when: q => q.p.tex === 'pic' && eyes(q) == 'one',
       },
       { k: 'txt', label: 'Letters to use', text: 24, d: 'HELLO', shown: true, when: q => q.p.tex == 'txt' },
       {
@@ -821,7 +920,7 @@
         step: 0.01,
         d: 0,
         shown: true,
-        when: q => !isLine(q.p.tex),
+        when: q => !isLine(q.p.tex) && eyes(q) != 'glasses',
       },
       { k: 'pen', label: 'Pen', a: 0.4, b: 3, step: 0.05, d: 1, shown: true, when: q => isLine(q.p.tex) },
       {
@@ -840,19 +939,36 @@
         shown: true,
       },
       { k: 'inv', label: 'Inside out', ck: 1, d: false },
-      { k: 'cross', label: 'For crossed eyes', ck: 1, d: false },
-      { k: 'help', label: 'Two dots to help the eyes', ck: 1, d: true },
+      {
+        k: 'see',
+        label: 'Show it as',
+        d: 'one',
+        list: [
+          ['one', 'One picture'],
+          ['glasses', '3D glasses'],
+          ['pair', 'Side by side'],
+        ],
+        shown: true,
+        when: q => !isLine(q.p.tex),
+      },
+      { k: 'cross', label: 'For crossed eyes', ck: 1, d: false, shown: true, when: q => eyes(q) != 'glasses' },
+      { k: 'help', label: 'Two dots to help the eyes', ck: 1, d: true, shown: true, when: q => eyes(q) != 'glasses' },
     ],
     // The controls under a heading each. A knob that is not named here goes into More.
     sections: q => [
       ['What is hidden', ['thing', 'big', 'about', 'nod', 'channel', 'soft', 'steps']],
       // on a flat background fading does the same as less depth
       ['Near and far', ['deep', 'back', ...(q.p.alpha != 1 || (q.p.back != 'flat' && hasBackdrop(q)) ? ['alpha'] : [])]],
+      ['How to look', ['see', 'cross', 'help']],
       ['The pattern on top', ['tex', 'mini', 'layout', 'txt', 'cloth', 'rep', 'grain', 'pen']],
       ['Movement', ['move']],
     ],
     // the bare depths, for the light that shows what is hidden
-    relief: (q, R, box, t, n) => scene(q, R, box, t, idea.album, n),
+    relief(q, R, box, t, n) {
+      if (eyes(q) != 'pair') return scene(q, R, box, t, idea.album, n);
+      const h = half(q, R, box);
+      return h.both(scene(q, h.R, h.one, t, idea.album, n));
+    },
     grip: q => (q.k == 'thing' ? 'Drag to turn what is hidden.' : ''),
     drag: (q, p, dx, dy) => ({
       about: mod(p.about + dx * 0.4 + 180, 360) - 180,
@@ -863,7 +979,9 @@
         ? q.k == 'thing'
         : q.p.move == 'waves'
           ? /^(rings|waves|sea|dunes|cushions|petals)$/.test(q.p.back) && hasBackdrop(q)
-          : q.p.move != 'still',
+          : q.p.move == 'drift'
+            ? q.p.tex != 'pic' || eyes(q) == 'one'
+            : q.p.move != 'still',
     gen(q, R, look) {
       const p = q.p,
         b = R.box,
@@ -871,7 +989,9 @@
         my = R.page ? 0 : max(46, (b[3] - b[1]) * 0.12),
         pic = p.tex == 'pic' && idea.album && idea.album.get(q.texture || q.img),
         // the worker has no picture, only its proportions
-        aspect = p.tex == 'pic' && p.layout === 'once' && (pic ? pic.canvas.width / pic.canvas.height : look?.aspect),
+        see = eyes(q),
+        two = see != 'one',
+        aspect = !two && p.tex == 'pic' && p.layout === 'once' && (pic ? pic.canvas.width / pic.canvas.height : look?.aspect),
         box = R.page
           ? aspect
             ? fitted(b, aspect)
@@ -880,13 +1000,17 @@
               // never taller than wide by much, and room for one repeat beside the shape
               const w = max(b[2] - b[0] + 2 * mx, (b[3] - b[1] + 2 * my) * 0.9),
                 h = max(b[3] - b[1] + 2 * my, w * 0.5),
-                c = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
-              return [c[0] - w / 2, c[1] - h / 2, c[0] + w / 2, c[1] + h / 2];
+                c = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2],
+                e = see == 'pair' ? w : w / 2;
+              return [c[0] - e, c[1] - h / 2, c[0] + e, c[1] + h / 2];
             })(),
         wide = box[2] - box[0],
         t = (look && look.t) || 0,
         // The worker already sampled the relief and its guide contours.
-        depth = look?.raster || look?.depthMap ? null : scene(q, R, box, t, idea.album),
+        // two pictures side by side: the same scene stands in each half
+        in2 = see == 'pair' ? half(q, R, box) : { one: box, R, both: z => z },
+        first = () => scene(q, in2.R, in2.one, t, idea.album),
+        depth = look?.raster || look?.depthMap ? null : first(),
         slide = p.move == 'drift' ? t : 0,
         sheet = {
           box,
@@ -903,26 +1027,27 @@
         },
         o = {
           progress: look?.progress,
-          repeat: wide / p.rep,
+          two,
+          repeat: two ? (in2.one[2] - in2.one[0]) / 8 : wide / p.rep,
           deep: p.deep,
-          cross: p.cross,
+          cross: p.cross && see != 'glasses',
           light: p.light,
-          warm: p.warm,
+          warm: see == 'glasses' ? 0 : p.warm,
           k: ((look && look.fine) || (look && look.quick ? 760 : 1680)) / max(wide, box[3] - box[1]),
         };
       let S = look?.depthMap || null;
       const pixels = pal => {
-          S = S || solve(depth || scene(q, R, box, t, idea.album), box, o);
+          S = S || solve(depth || first(), in2.one, o);
           if (look?.solveOnly) return S;
           const { W, H, u, far, k } = S,
             D = new Uint8ClampedArray(4 * W * H),
             ink = pal.map(c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16)));
           const canvas_ = !pic && /^(mini|txt|cloth)$/.test(p.tex) && typeof document != 'undefined',
-            off = round(slide * far);
-          if (pic && p.layout === 'once') {
+            off = pic && two ? 0 : round(slide * far);
+          if (pic && p.layout === 'once' && !two) {
             engraved(D, pic, S, off, p.grain, q.seed);
           } else if (pic || canvas_) {
-            const I = pic ? strips(pic, far, H, pal, q.seed, k, p.grain) : sheetStrip(q, R, far, H, k, pal, q.seed);
+            const I = pic && two ? covering(pic, far, H, pal[0]) : pic ? strips(pic, far, H, pal, q.seed, k, p.grain) : sheetStrip(q, R, far, H, k, pal, q.seed);
             for (let i = 0, j = 0; j < H; j++)
               for (let x = 0; x < W; x++, i++) {
                 const e = 4 * (mod(j, I.height) * far + (((pic ? settled(u, i, W) : u[i]) + off) % far));
@@ -932,14 +1057,16 @@
                 D[4 * i + 3] = 255;
               }
           } else {
-            const f = strip(p.tex == 'mini' ? 'balls' : p.tex, far, H, k, {
+            // wood has few lines to a repeat, so two pictures keep the repeat
+            const wide_ = two && p.tex == 'grain' ? S.step : far,
+              f = strip(p.tex == 'mini' ? 'balls' : p.tex, wide_, H, k, {
                 colours: min(5, ink.length),
                 grain: p.grain,
                 seed: q.seed,
               }),
               row = new Uint8Array(far);
             for (let i = 0, j = 0; j < H; j++) {
-              for (let x = 0; x < far; x++) row[x] = f(x, j);
+              for (let x = 0; x < far; x++) row[x] = f(x % wide_, j);
               for (let x = 0; x < W; x++, i++) {
                 const c = ink[row[(u[i] + off) % far]];
                 D[4 * i] = c[0];
@@ -971,6 +1098,13 @@
               D[4 * i + 1] *= g;
               D[4 * i + 2] *= g;
             }
+          if (see == 'glasses') return { data: glasses(D, W, H), w: W / 2, h: H, S };
+          if (see == 'pair') {
+            // a gap of plain ground, so that two pictures are seen
+            const e = max(1, round(W * 0.006));
+            for (let j = 0; j < H; j++)
+              for (let x = W / 2 - e; x < W / 2 + e; x++) D.set([...ink[0], 255], 4 * (j * W + x));
+          }
           return { data: D, w: W, h: H, S };
         },
         drawn = new Map(),
@@ -997,8 +1131,8 @@
         c0 = [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2],
         rel = [box[0] - c0[0], box[1] - c0[1], box[2] - c0[0], box[3] - c0[1]],
         dotR = max(3.4, wide / 110),
-        dots = p.help
-          ? [-1, 1].map(s => [(s * o.repeat * (p.cross ? (2 * (1 - MU)) / (2 - MU) : 1)) / 2, rel[1] + dotR * 3])
+        dots = p.help && see != 'glasses'
+          ? [-1, 1].map(s => [see == 'pair' ? (s * wide) / 4 : (s * o.repeat * (p.cross ? (2 * (1 - MU)) / (2 - MU) : 1)) / 2, rel[1] + dotR * 3])
           : [];
       const rest = {
         clip: true,
@@ -1007,16 +1141,18 @@
         room: R.page && !aspect ? null : box,
         rule:
           q.k == 'thing' || q.k == 'photo'
-            ? look?.contours || hidden(depth, box)
+            ? look?.contours || hidden(in2.both(depth), box)
             : R.page
               ? []
-              : R.rings.map(L => ({ L, closed: true })),
+              : (see == 'pair' ? [-wide / 4, wide / 4] : [0]).flatMap(e =>
+                  R.rings.map(L => ({ L: e ? L.map(v => [v[0] + e, v[1]]) : L, closed: true })),
+                ),
         ruleName: 'what is hidden',
         facts: [
           [
             'Hidden',
             q.k == 'thing'
-              ? SO.LIST.find(l => l[0] == p.thing)[1].toLowerCase()
+              ? idea.extra.thing[0].list.find(l => l[0] == p.thing)[1].toLowerCase()
               : q.k == 'photo'
                 ? maskMode(q)
                   ? 'opacity sets height, or brightness for opaque photos'
@@ -1025,7 +1161,14 @@
                   ? 'a round one. Choose a shape or type a word'
                   : 'your shape or word',
           ],
-          ['Look', p.cross ? 'in front of the screen' : 'far behind the screen'],
+          [
+            'Look',
+            see == 'glasses'
+              ? 'through red and cyan glasses, red on the left'
+              : p.cross
+                ? 'in front of the screen'
+                : 'far behind the screen',
+          ],
         ],
       };
       if (isLine(p.tex)) {
@@ -1115,10 +1258,16 @@
       };
     },
     how: q => [
-      q.p.cross
+      eyes(q) == 'glasses'
+        ? 'Put on red and cyan glasses, with the red glass over your left eye, and look at it as at any picture.'
+        : eyes(q) == 'pair' && !q.p.cross
+        ? 'Look through the page, as if at something far behind it, until the two pictures slide together into a third in the middle. Keep them small: a phone works well, or a viewer for picture pairs.'
+        : q.p.cross
         ? 'Hold a finger half-way to the screen and look at it. Let the picture behind it slide until the two dots become three.'
         : 'Look through the picture, as if at something far behind it. Let the two dots drift until you see three, and wait. A phone held at arm’s length works well.',
-      q.p.cross
+      eyes(q) != 'one'
+        ? 'Each eye gets a picture of its own. The nearer a place is, the further it is shifted between the two. In dots the shape is in neither picture alone.'
+        : q.p.cross
         ? 'When you cross your eyes, a longer repeat brings the surface closer.'
         : 'Each eye sees the same pattern a little shifted. Where the repeat is shorter, the surface seems nearer. The shape is never drawn: only the distances know it.',
       ...(hasBackdrop(q) && q.p.back != 'flat'
@@ -1130,7 +1279,7 @@
       ...TEXTURES.filter(([id]) => id === q.p.tex).map(([, , lesson]) => lesson),
       'Not everyone can see these. Show what is hidden gives it away.',
     ],
-    parts: { solve, relief, scene, MU, opaquePhoto, burin, fitted, pieces },
+    parts: { solve, relief, scene, MU, opaquePhoto, burin, fitted, pieces, eyes, glasses },
   };
   const letters = t => {
     // what a reader calls one letter: in Thai a consonant keeps its vowel and its tone mark
