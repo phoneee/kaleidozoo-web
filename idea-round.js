@@ -40,6 +40,10 @@
       cable: () => ['knots', { kind: 'cable', view: 'space', bp: 2, bq: 3, cm: p.ply, ck: p.twist }],
     }[k]();
   };
+  const FAR = 1.2,
+    around = v => ((((v + 180) % 360) + 360) % 360) - 180,
+    // on an endless sheet, to tip is to travel
+    sheet = (a, p) => SF.mul(SF.spin(-1, a), SF.mul(SF.move(-1, p.tip * RAD * FAR, 0), SF.spin(-1, (p.lay || 0) * RAD)));
   const idea = {
     id: 'round',
     name: 'Woven things',
@@ -51,6 +55,18 @@
     dice: true,
     ribbon: true,
     apart: true,
+    live: 'Turn all the way round',
+    grip: q => (q.k == 'disc' ? 'Drag to travel over it.' : 'Drag to turn it.'),
+    // where the view is after a hand has moved by dx, dy from the view p
+    drag(q, p, dx, dy) {
+      if (q.k != 'disc')
+        return { spin: around(p.spin + dx / R0 / RAD), tip: max(-90, min(90, p.tip + dy / R0 / RAD)) };
+      const M = SF.mul(SF.move(-1, (2 * hypot(dx, dy)) / R0, Math.atan2(dy, dx)), sheet(p.spin * RAD, p)),
+        far = Math.acosh(max(1, M[2][2])),
+        a = Math.atan2(M[1][2], M[0][2]),
+        N = SF.mul(SF.move(-1, -far, 0), SF.mul(SF.spin(-1, -a), M));
+      return { spin: a / RAD, tip: min(90, far / FAR / RAD), lay: Math.atan2(N[1][0], N[0][0]) / RAD };
+    },
     kinds: [
       ['ball', 'Ball'],
       ['ring', 'Ring'],
@@ -83,7 +99,7 @@
         solid(true),
       ],
       ring: [num('along', 'Tiles round the ring', 3, 40, 1, 24), num('across', 'Tiles round the tube', 3, 20, 1, 9), gaps, single, solid(false)],
-      disc: [num('sides', 'Sides of a tile', 3, 8, 1, 4), num('meet', 'Tiles at a corner', 3, 8, 1, 5), gaps, single],
+      disc: [num('sides', 'Sides of a tile', 3, 8, 1, 4), num('meet', 'Tiles at a corner', 3, 8, 1, 5), num('lay', 'Turn the tiles', -180, 180, 1, 0, '°'), gaps, single],
       vase: [fine, gaps, single, solid(false)],
       two: [{ ...fine, d: 1 }, gaps, single, solid(true)],
       pipe: [fine, gaps, single, solid(true)],
@@ -96,10 +112,10 @@
         s = I_.build(I_.clean({ ...I_.fresh(), ...d })),
         flat = s.kind == 'disc',
         st = look.st.hollow ? { ...look.st, colors: [look.st.hollow], ink: look.flat[0] } : look.st,
-        a = q.p.spin * RAD,
+        a = q.p.spin * RAD + (look.t || 0) * TAU,
         b = q.p.tip * RAD,
         M = flat
-          ? SF.mul(SF.spin(-1, a), SF.move(-1, b * 1.2, 0)) // on an endless sheet, to tip is to travel
+          ? sheet(a, q.p)
           : SF.mul(SF.move(1, b, TAU / 4), SF.mul(SF.move(1, a, 0), EYE[q.k]));
       let r = R0,
         art;
@@ -132,7 +148,7 @@
       ({
         disc: [
           'Around every corner stand more tiles than a flat sheet has room for, so the tiles must look smaller and smaller towards the edge. In their own world they are all the same size.',
-          'Every side of a tile carries one crossing. Tip it to travel over the sheet.',
+          'Every side of a tile carries one crossing. Drag it to travel over the sheet.',
         ],
         knot: ['Wind a cord round a ring, and through its middle. If the two numbers share no factor, it is one closed cord.'],
         cable: ['A few cords lie side by side along a knot and twist round each other. The twist decides how many closed cords there are.'],

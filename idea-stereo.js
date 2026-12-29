@@ -96,7 +96,7 @@
   // A normal opaque photograph has no silhouette. Use its lightness in the
   // same fitted frame, keeping the selected backdrop and fade.
   const opaquePhoto = I => I.F[3].every(a => a === 1) && I.F[0].some(l => l !== I.F[0][0]);
-  function scene(q, R, box, t, album) {
+  function scene(q, R, box, t, album, n = 340) {
     // everything that can be hidden, as one function of the place
     const p = q.p,
       turn = t * TAU,
@@ -106,8 +106,7 @@
       wave = p.move == 'waves' ? turn : 0;
     let f;
     if (q.k == 'thing') {
-      const n = 340,
-        M = SO.depth(p.thing, n, (p.about * PI) / 180 + (p.move == 'turn' ? turn : 0), (p.nod * PI) / 180),
+      const M = SO.depth(p.thing, n, (p.about * PI) / 180 + (p.move == 'turn' ? turn : 0), (p.nod * PI) / 180),
         k = (n * unit) / 2 / p.big;
       f = (x, y) => {
         const u = (x - m[0]) * k + n / 2 - 0.5,
@@ -852,6 +851,13 @@
       ['The pattern on top', ['tex', 'mini', 'layout', 'txt', 'cloth', 'rep', 'grain', 'pen']],
       ['Movement', ['move']],
     ],
+    // the bare depths, for the light that shows what is hidden
+    relief: (q, R, box, t, n) => scene(q, R, box, t, idea.album, n),
+    grip: q => (q.k == 'thing' ? 'Drag to turn what is hidden.' : ''),
+    drag: (q, p, dx, dy) => ({
+      about: mod(p.about + dx * 0.4 + 180, 360) - 180,
+      nod: clamp(p.nod + dy * 0.4, -90, 90),
+    }),
     moves: q =>
       q.p.move == 'turn'
         ? q.k == 'thing'

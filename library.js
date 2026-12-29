@@ -716,7 +716,12 @@
       c.resetTransform();
       c.drawImage(preview.c, 0, 0);
     } else picture(c, w, h, V.k * d, V.x * d, V.y * d, { u: grow, bg: sheet, n: 'screen' });
-    if (ui.rule && ui.step == 'pattern') {
+    const lit = A.by[P().f].relief;
+    if (lit && pics.length && (turn?.on || (ui.rule && ui.step == 'pattern'))) {
+      c.setTransform(V.k * d, 0, 0, V.k * d, V.x * d, V.y * d);
+      const b = pics[S.b && ui.part == 'b' ? 1 : 0].R.box;
+      c.drawImage(answer(lit, b), b[0], b[1], b[2] - b[0], b[3] - b[1]);
+    } else if (ui.rule && ui.step == 'pattern') {
       c.setTransform(V.k * d, 0, 0, V.k * d, V.x * d, V.y * d);
       const p = pics[S.b && ui.part == 'b' ? 1 : 0];
       if (p.rule && p.rule.length) {
@@ -770,6 +775,20 @@
       stroke.forEach((p, i) => (i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1])));
       c.stroke();
     }
+  }
+  let told = null; // the last one that was lit
+  function answer(lit, b) {
+    // what a stereogram hides, as if it stood there in the light: coarse while it moves
+    const t = alive ? ((performance.now() - alive.t0) / 1000 / pace()) % 1 : 0,
+      n = alive || turn?.on ? 150 : 340,
+      q = P(),
+      key = JSON.stringify([q, b, t, n, S.shape]);
+    if (told?.key != key) {
+      const k = (1.4 * n) / max(b[2] - b[0], b[3] - b[1]),
+        c = canvas(round((b[2] - b[0]) * k), round((b[3] - b[1]) * k));
+      told = { key, c: drawRelief(lit(q, layout().parts[S.b && ui.part == 'b' ? 1 : 0].R, b, t, n), c, 0, b) };
+    }
+    return told.c;
   }
   let pendingFrame = 0, pause = 0, lastDrag = -Infinity;
   function stopPreview() {
@@ -1374,7 +1393,7 @@
         ORDER_.map(k => [k, A.by[k].name]),
         f.id,
         'fams',
-      )}${two}${f.cutting || f.draws || f.id == 'lock' ? kinds + mine : mine + kinds}${f.id == 'wall' ? `<div><p class="lab">Figures</p>${chips('p.set', f.more[0].list, q.p.set)}</div>${pen}` : ''}<section class="told"><h2>How it is made</h2>${how.map(t => `<p>${esc(t)}</p>`).join('')}${pic && pic.rule && pic.rule.length ? `<button type="button" data-l="rule" aria-pressed="${ui.rule}">${(ui.rule ? 'Hide ' : 'Show ') + (pic.ruleName || 'the rule')}</button>` : ''}${pic && pic.facts && pic.facts.length ? `<dl>${pic.facts.map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join('')}</dl>` : ''}${li >= 0 ? `<button type="button" class="ln" data-l="lesson:${li}">Read the lesson</button>` : ''}</section>${S.b ? '' : '<button type="button" data-l="mix">Mix in a second pattern</button>'}`;
+      )}${two}${f.cutting || f.draws || f.id == 'lock' ? kinds + mine : mine + kinds}${f.id == 'wall' ? `<div><p class="lab">Figures</p>${chips('p.set', f.more[0].list, q.p.set)}</div>${pen}` : ''}<section class="told"><h2>How it is made</h2>${how.map(t => `<p>${esc(t)}</p>`).join('')}${pic && (f.relief || pic.rule?.length) ? `<button type="button" data-l="rule" aria-pressed="${ui.rule}">${(ui.rule ? 'Hide ' : 'Show ') + (pic.ruleName || 'the rule')}</button>` : ''}${pic && pic.facts && pic.facts.length ? `<dl>${pic.facts.map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join('')}</dl>` : ''}${li >= 0 ? `<button type="button" class="ln" data-l="lesson:${li}">Read the lesson</button>` : ''}</section>${S.b ? '' : '<button type="button" data-l="mix">Mix in a second pattern</button>'}`;
     },
     shape() {
       const z = S.shape,
@@ -1578,6 +1597,7 @@ ${isLong() ? '' : `<section class="knobs"><h2>Ready to use</h2><div class="files
       if (e) e.focus({ preventScroll: true });
     }
     $('lcv').style.cursor = ui.tool ? 'crosshair' : 'grab';
+    $('lhint').classList.toggle('low', !!gripOf()); // the two dots of a stereogram are at the top
     $('lhint').textContent =
       ui.tool == 'ink'
         ? 'Draw here. The stroke is copied everywhere.'
@@ -1597,7 +1617,7 @@ ${isLong() ? '' : `<section class="knobs"><h2>Ready to use</h2><div class="files
                     ? P().f != 'free' || F().strands(brushOf())
                       ? 'Draw a line.'
                       : 'Go round the space to fill.'
-                    : '';
+                    : gripOf();
     small();
     found();
     faces();
@@ -1713,20 +1733,23 @@ ${isLong() ? '' : `<section class="knobs"><h2>Ready to use</h2><div class="files
     }
     return drawSample(A.make(q, f == 'free' ? LARGE : LR, style), c, id, pal);
   }
-  function drawRelief(depth, c, id) {
+  function drawRelief(depth, c, id, b = [-118, -118, 118, 118]) {
     const n = c.width,
+      m = c.height,
+      s = (b[2] - b[0]) / n,
+      e_ = max(1, round(n / 120)), // a wider step on a large one, or every little crease would shine
       x = c.getContext('2d'),
-      I = x.createImageData(n, n),
-      at = (i, j) => depth(((i + 0.5) / n - 0.5) * 236, ((j + 0.5) / n - 0.5) * 236);
-    for (let j = 0, e = 0; j < n; j++)
+      I = x.createImageData(n, m),
+      at = (i, j) => depth(b[0] + (i + 0.5) * s, b[1] + (j + 0.5) * s);
+    for (let j = 0, e = 0; j < m; j++)
       for (let i = 0; i < n; i++, e += 4) {
-        const slope = ((at(i + 1, j + 1) - at(i - 1, j - 1)) * n) / 16,
+        const slope = ((at(i + e_, j + e_) - at(i - e_, j - e_)) * n) / 16 / e_,
           v = max(0, min(1, 0.22 + 0.5 * at(i, j) + max(-0.4, min(0.4, slope))));
         [11, 46, 52].forEach((dark, k) => (I.data[e + k] = dark + v * ([243, 231, 201][k] - dark)));
         I.data[e + 3] = 255;
       }
     x.putImageData(I, 0, 0);
-    little.set(id, c);
+    if (id) little.set(id, c);
     return c;
   }
   function drawSample(g, c, id, pal) {
@@ -3695,7 +3718,17 @@ ${isLong() ? '' : `<section class="knobs"><h2>Ready to use</h2><div class="files
   const fingers = new Map();
   let pinch = null,
     drag = null,
+    turn = null, // a thing in space follows the hand: { p, from, on }
     shove = null;
+  const gripOf = () => (!ui.tool && !isLong() && F().grip?.(P())) || '',
+    unturn = () => {
+      // a second finger came, or the touch was taken away
+      if (turn?.on) {
+        Object.assign(P().p, turn.from);
+        live();
+      }
+      turn = null;
+    };
   const spot = e => {
       const r = $('lcv').getBoundingClientRect();
       return [e.clientX - r.left, e.clientY - r.top];
@@ -3721,6 +3754,7 @@ ${isLong() ? '' : `<section class="knobs"><h2>Ready to use</h2><div class="files
       stroke = null;
       drag = null;
       shove = null;
+      unturn();
       const [a, b] = [...fingers.values()];
       pinch = { d: hypot(a[0] - b[0], a[1] - b[1]), m: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], V: { ...V } };
       ask();
@@ -3731,6 +3765,7 @@ ${isLong() ? '' : `<section class="knobs"><h2>Ready to use</h2><div class="files
         l = spotOf(P(), z);
       if (l) shove = { ...l, last: l.at };
     } else if (ui.tool && e.button == 0) stroke = [world(p)];
+    else if (e.button == 0 && !e.shiftKey && gripOf()) turn = { p, from: { ...P().p } };
     else drag = { p, V: { ...V } };
     ask();
   });
@@ -3770,6 +3805,17 @@ ${isLong() ? '' : `<section class="knobs"><h2>Ready to use</h2><div class="files
       }
       return;
     }
+    if (turn) {
+      const x = p[0] - turn.p[0],
+        y = p[1] - turn.p[1];
+      if (!turn.on && hypot(x, y) < 4) return;
+      if (!turn.on && alive) build();
+      turn.on = true;
+      Object.assign(P().p, F().drag(P(), turn.from, x / V.k, y / V.k));
+      live();
+      ask();
+      return;
+    }
     if (stroke) {
       for (const c of e.getCoalescedEvents && e.getCoalescedEvents().length ? e.getCoalescedEvents() : [e]) {
         const z = world(spot(c)),
@@ -3791,6 +3837,15 @@ ${isLong() ? '' : `<section class="knobs"><h2>Ready to use</h2><div class="files
       return;
     }
     drag = null;
+    if (turn) {
+      const { on, from } = turn,
+        now = P().p;
+      turn = null;
+      if (!on) return;
+      for (const k in from) if (now[k] !== from[k]) now[k] = round(now[k]);
+      change();
+      return;
+    }
     if (shove) {
       const did = shove.T;
       shove = null;
@@ -3992,6 +4047,7 @@ ${isLong() ? '' : `<section class="knobs"><h2>Ready to use</h2><div class="files
   cv.addEventListener('pointerup', lift);
   cv.addEventListener('pointercancel', e => {
     if (!fingers.delete(e.pointerId)) return;
+    unturn();
     stroke = drag = shove = null;
     if (!fingers.size) pinch = null;
     ask();
@@ -4453,7 +4509,7 @@ ${isLong() ? '' : `<section class="knobs"><h2>Ready to use</h2><div class="files
     interactive = !!o.interactive;
     grow = 1;
     fingers.clear();
-    cropPointer = pinch = drag = stroke = shove = null;
+    cropPointer = pinch = drag = turn = stroke = shove = null;
     returnTo = o.returnTo || null;
     opening++;
     fitting++;
