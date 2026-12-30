@@ -141,7 +141,7 @@
       s = sin(g),
       I = G.boxOf(l.items.map(first)),
       e = hypot(I[2] - I[0], I[3] - I[1]) / 2 + 2,
-      Gs = together(l.items);
+      Gs = together(ranked(l));
     for (const p of pieces(R)) {
       const [mx, my] = p.mid,
         C = [
@@ -183,9 +183,20 @@
           }
         }
     }
-    return order(out);
+    return order(out, l);
   }
-  const order = L => {
+  // the page paints one colour after another, in the order in which a tile first uses them, and lines last
+  const ranked = l => {
+    const M = new Map(),
+      key = i => (i.P ? 'f' : 's' + i.w.toFixed(2) + (i.butt ? 'b' : '')) + i.c + (i.a || '');
+    for (const i of l.items) if (!M.has(key(i))) M.set(key(i), M.size + (i.P ? 0 : 1e4));
+    return l.items.map(i => ({ ...i, rank: M.get(key(i)) }));
+  };
+  const order = (L, l) => {
+    // a colour that lies on a figure of the ground must not be covered by it: then a shape is painted as the page is
+    const under = l.items.findIndex(i => i.P && !i.c);
+    if (under >= 0 && l.items.some((i, n) => n > under && i.P && i.c > 0))
+      return l.over ? L : L.sort((p, q) => p.rank - q.rank); // tiles that lie over one another stay in rows
     const A = L.filter(i => i.P && i.c > 0),
       B = L.filter(i => !(i.P && i.c > 0));
     return L.some(i => i.over) ? L : [...A, ...B];
@@ -274,7 +285,7 @@
       s = sin(-U.g),
       out = [],
       Gs = together(
-        l.items.map(i => bend(finer(i, max(3, U.w / 14)), p => [p[0] * c - p[1] * s, p[0] * s + p[1] * c])),
+        ranked(l).map(i => bend(finer(i, max(3, U.w / 14)), p => [p[0] * c - p[1] * s, p[0] * s + p[1] * c])),
       ),
       deep = G.depth(R),
       b0 = R.box,
@@ -290,7 +301,7 @@
           const x = i * U.w + ((j * U.x * Math.sign(U.y)) % U.w),
             y = j * abs(U.y),
             tone = l.tones ? (((i + 2 * j) % l.tones) + l.tones) % l.tones : 0;
-          if (out.length > most) return order(out);
+          if (out.length > most) return order(out, l);
           for (const L of Gs) {
             const P0 = L.flatMap(i => (i.P ? i.P[0] : i.L)).map(p => [(p[0] + x) * k, (p[1] + y) * k]),
               m = mean(P0),
@@ -333,7 +344,7 @@
           }
         }
     }
-    return order(out);
+    return order(out, l);
   }
   function rise(L, R, q = {}) {
     // L: figures all over the page; the shape under them pushes them up and towards the eye

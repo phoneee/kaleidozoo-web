@@ -335,6 +335,8 @@
         if ((((p.j & 1) ^ ph[i]) == 0) != black) for (const j of team) ph[j] ^= 1;
       }
       V.forEach((v, i) => v.forEach(p => (p.over = ((p.j & 1) ^ ph[i]) == (o.flip ? 1 : 0))));
+      // where three strands all but meet, their order can come out wrong: a crossing still has one strand on top
+      for (const x of X) x.b.over = !x.a.over;
     }
     const id = new Map(),
       crossings = [];

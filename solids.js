@@ -487,30 +487,41 @@
     maps = new Map();
   // -> a map of n by n places: 0 where there is nothing, 0.25 to 1 from far to near. about and nod turn the thing
   // own: { id, V, F }, the model that is seen when the name is 'file'
-  function depth(name, n, about = 0, nod = 0, own = null) {
+  // round: is this one moment of a whole turn?
+  function depth(name, n, about = 0, nod = 0, own = null, round = false) {
     if (name == 'file') name = own ? 'file ' + own.id : 'ball';
-    const key = [name, n, about.toFixed(3), nod.toFixed(3)].join();
+    const key = [name, n, about.toFixed(3), nod.toFixed(3), round].join();
     if (maps.has(key)) return maps.get(key);
     const s = SUBJECTS[name] || SUBJECTS.ball,
       w = WOVEN[name],
       [x, y, z] = w ? w[4] : [0, 0, 0],
-      out = w
-        ? layCords(cordsOf(name), n, [x + nod, y + about, z])
-        : name.startsWith('file ')
-          ? layFaces(own, n, [nod, about, 0])
-          : marchSubject(s, n, n, about, nod);
-    let lo = 1,
-      hi = -1;
-    for (const z of out)
-      if (z > -8) {
-        if (z < lo) lo = z;
-        if (z > hi) hi = z;
+      lay = (n, about) =>
+        w
+          ? layCords(cordsOf(name), n, [x + nod, y + about, z])
+          : name.startsWith('file ')
+            ? layFaces(own, n, [nod, about, 0])
+            : marchSubject(s, n, n, about, nod),
+      span = (out, S) => {
+        for (const z of out)
+          if (z > -8) {
+            if (z < S[0]) S[0] = z;
+            if (z > S[1]) S[1] = z;
+          }
+        return S;
+      },
+      out = lay(n, about);
+    let S = [1, -1];
+    if (round) {
+      // while it turns, near and far keep their meaning: they come from the whole turn, never from what was drawn before
+      const k = name + nod.toFixed(3);
+      if (!spans.has(k)) {
+        for (let i = 0; i < 16; i++) span(lay(64, (i * PI) / 8), S);
+        if (spans.size > 20) spans.clear();
+        spans.set(k, S);
       }
-    // while it turns, near and far keep their meaning
-    const S = spans.get(name) || [lo, hi];
-    S[0] = min(S[0], lo);
-    S[1] = max(S[1], hi);
-    spans.set(name, S);
+      S = [...spans.get(k)];
+    }
+    span(out, S);
     for (let p = 0; p < out.length; p++)
       out[p] = out[p] < -8 ? 0 : 0.25 + (0.75 * (out[p] - S[0])) / (S[1] - S[0] || 1);
     if (maps.size > 6) maps.delete(maps.keys().next().value);

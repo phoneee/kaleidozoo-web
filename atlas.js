@@ -2124,6 +2124,7 @@
       src = q.p || {};
     for (const n of all) {
       const v = src[n.k];
+      if ('was' in n) z.p[n.k] = n.was; // older than this setting: it keeps what it had
       if (n.path) {
         const L = Array.isArray(v)
           ? v

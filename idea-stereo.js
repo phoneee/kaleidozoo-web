@@ -91,6 +91,89 @@
       return (odd ? 0.5 : 1) * clamp((min(dx / 1.6, dy / 3) - 0.018) / 0.055, 0, 1);
     },
   };
+  /* ---------- soft blobs: each is a hill, and where hills meet they add up and melt together ---------- */
+  // After P. Bourke, Implicit surfaces (it follows J. F. Blinn, 1982, which we could not open); the hill (1 - d²)³ is our own choice.
+  // -> [[x, y, r]] about the middle of the box, where half of its short side is 1.  p.at: 'seed|x,y x,y', where a hand has put them
+  function blobs(q, R, box, turn = 0) {
+    const p = q.p,
+      half = min(box[2] - box[0], box[3] - box[1]) / 2,
+      m = [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2],
+      w = (box[2] - box[0]) / 2 / half,
+      h = (box[3] - box[1]) / 2 / half,
+      n = p.many,
+      size = i => (p.big * (R.page ? sqrt(w * h) : 0.6) * // beside a shape they are drops
+         (0.75 + 0.6 * hash(i, 1, q.seed)) * 0.62) / sqrt(n),
+      [seed, list = ''] = p.at.split('|'),
+      put = +seed === q.seed ? list.split(' ').map(v => v.split(',').map(Number)) : [],
+      L = [];
+    for (let i = 0; i < n; i++) {
+      const r = size(i);
+      let best = put[i];
+      if (!best || best.length != 2 || !best.every(Number.isFinite)) {
+        // of some places take the one that is farthest from the others, and near the shape if there is one
+        let top = -Infinity;
+        for (let t = 0; t < 14; t++) {
+          const v = [
+              (2 * hash(i, 2 * t + 5, q.seed) - 1) * max(0, w - r - 0.12),
+              (2 * hash(i, 2 * t + 6, q.seed) - 1) * max(0, h - r - 0.12),
+            ],
+            far = L.reduce((a, b) => min(a, hypot(v[0] - b[0], v[1] - b[1]) - 0.75 * (r + b[2])), 1),
+            d = R.page ? 0 : R.d(m[0] + v[0] * half, m[1] + v[1] * half) / half + 0.4 * r,
+            good = min(far, 0.2) - 1.2 * abs(d);
+          if (good > top) {
+            top = good;
+            best = v;
+          }
+        }
+      }
+      L.push([clamp(best[0], -w, w), clamp(best[1], -h, h), r]);
+    }
+    // like wax in a lamp: slowly up and down, and back where they were after one turn
+    if (turn)
+      L.forEach((b, i) => {
+        const a = TAU * hash(i, 2, q.seed),
+          c = TAU * hash(i, 3, q.seed);
+        b[0] += 0.1 * (sin(turn + a) - sin(a));
+        b[1] += (0.16 + 0.16 * hash(i, 4, q.seed)) * (sin(turn + c) - sin(c));
+      });
+    return L;
+  }
+  const RIM = 0.2, // how high the hills must stand together to be a surface
+    REACH = 1 / sqrt(1 - Math.cbrt(RIM)); // so far, in radii, a hill goes on below it
+  function melted(q, R, box, turn) {
+    const half = min(box[2] - box[0], box[3] - box[1]) / 2,
+      m = [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2],
+      L = blobs(q, R, box, turn).map(b => [m[0] + b[0] * half, m[1] + b[1] * half, (b[2] * half * REACH) ** 2]),
+      g = R.page ? 0 : max(8, 0.7 * min(G.depth(R), G.girth(R) * 1.1)),
+      edge = 0.4171, // where a³(4 - 3a) is RIM
+      wide = (g * edge) / (1 - edge);
+    return (x, y) => {
+      let v = 0;
+      if (g) {
+        // the shape is a hill of its own, level on top, or the middle line of the shape would stand out as a ridge
+        const a = clamp((R.d(x, y) + wide) / (wide + g), 0, 1);
+        v = a * a * a * (4 - 3 * a);
+      }
+      for (const b of L) {
+        const a = 1 - ((x - b[0]) ** 2 + (y - b[1]) ** 2) / b[2];
+        if (a > 0) v += a * a * a;
+      }
+      // round at the rim, and never quite level on top
+      return v <= RIM ? 0 : sqrt(1 - Math.exp(-2.2 * (v - RIM)));
+    };
+  }
+  // a hand on the picture takes the blob that is nearest to where it came down
+  function moved(q, p, dx, dy, at, R, box) {
+    const h = min(box[2] - box[0], box[3] - box[1]) / 2,
+      L = blobs({ ...q, p }, R, box),
+      x = (at[0] - (box[0] + box[2]) / 2) / h,
+      y = (at[1] - (box[1] + box[3]) / 2) / h,
+      far = b => hypot(x - b[0], y - b[1]) - b[2],
+      b = L.reduce((a, b) => (far(b) < far(a) ? b : a));
+    b[0] = clamp(b[0] + dx / h, (box[0] - box[2]) / 2 / h, (box[2] - box[0]) / 2 / h);
+    b[1] = clamp(b[1] + dy / h, (box[1] - box[3]) / 2 / h, (box[3] - box[1]) / 2 / h);
+    return { at: q.seed + '|' + L.map(b => b[0].toFixed(3) + ',' + b[1].toFixed(3)).join(' ') };
+  }
   const maskMode = q => q.k === 'photo' && q.p.channel === 'alpha';
   const hasBackdrop = q => !/^(waves|bowl)$/.test(q.k);
   // A normal opaque photograph has no silhouette. Use its lightness in the
@@ -113,6 +196,7 @@
           (p.about * PI) / 180 + (p.move == 'turn' ? turn : 0),
           (p.nod * PI) / 180,
           own && own.mesh && { id: q.mesh, ...own.mesh },
+          p.move == 'turn',
         ),
         k = (n * unit) / 2 / p.big;
       f = (x, y) => {
@@ -166,7 +250,8 @@
           return height * min(1, min(px, py, I.w - px, I.h - py) / rim);
         };
       } else f = (x, y) => 0.5 + 0.5 * sin((x - m[0]) / 60) * cos((y - m[1]) / 60);
-    } else f = relief(q.k, R, p);
+    } else if (q.k == 'blobs') f = melted(q, R, box, p.move == 'float' ? turn : 0);
+    else f = relief(q.k, R, p);
     let z = f;
     if (!hasBackdrop(q) && p.alpha !== 1) z = (x, y) => (p.alpha ?? 1) * f(x,y);
     if (hasBackdrop(q) && (back || p.alpha !== 1))
@@ -217,12 +302,30 @@
       one = [c - w, box[1], c + w, box[3]];
     return { one, R: R.page ? { ...R, box: one } : R, both: z => (x, y) => z(x < c ? x + w : x - w, y) };
   }
-  function pairRow(z, W, far, deep, out, a, b, near) {
+  function sheetBox(q, R, see, aspect) {
+    const b = R.box;
+    if (aspect === undefined && see == 'one' && q.p.tex == 'pic' && q.p.layout === 'once') {
+      const c = idea.album?.get(q.texture || q.img)?.canvas;
+      aspect = c && c.width / c.height;
+    }
+    if (R.page) return aspect ? fitted(b, aspect) : b;
+    // never taller than wide by much, and room for one repeat beside the shape
+    const mx = max(70, (b[2] - b[0]) * 0.2),
+      my = max(46, (b[3] - b[1]) * 0.12),
+      w = max(b[2] - b[0] + 2 * mx, (b[3] - b[1] + 2 * my) * 0.9),
+      h = max(b[3] - b[1] + 2 * my, w * 0.5),
+      c = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2],
+      e = see == 'pair' ? w : w / 2;
+    return [c[0] - e, c[1] - h / 2, c[0] + e, c[1] + h / 2];
+  }
+  function pairRow(z, W, far, deep, out, a, b, near, part) {
     // The left eye sees the texture as it is. The right eye finds every place of it a little shifted, and the nearest one wins.
     const go = d => (far * MU * d) / (2 - MU * d),
       rest = go(deep) / 2, // half of the depth lies behind the paper and half before it
-      to = l => round(l + rest - go(z[l]));
+      at = l => l + rest - go(z[l]),
+      to = l => round(at(l));
     near.fill(-1);
+    part?.fill(0);
     for (let l = 0; l < W; l++) {
       out[a + l] = l;
       const r = to(l),
@@ -231,6 +334,7 @@
         if (z[l] > near[x]) {
           near[x] = z[l];
           out[b + x] = l;
+          if (part) part[x] = x - at(l);
         }
     }
     // What only the right eye sees belongs to the farther side. The texture there is folded over.
@@ -286,8 +390,9 @@
   }
 
   /* ---------- one row: which place looks like which ---------- */
-  function weaveRow(z, W, eye, out, L, Rr, row, cross) {
+  function weaveRow(z, W, eye, out, L, Rr, row, cross, off) {
     // z: depth of every place. out[x]: the place of the texture that is seen here (0 .. far)
+    // off: room for what the rounding of a distance left over. With it depth has no steps
     const far = eye / 2, // the repeat of the far wall
       sep = d => ((1 - MU * d) * eye) / (2 - MU * d);
     for (let x = 0; x < W; x++) L[x] = Rr[x] = x;
@@ -328,8 +433,10 @@
       if (ok) {
         L[r] = l;
         Rr[l] = r;
+        if (off) off[r] = s - sep(d);
       }
     }
+    if (off) return fill(W, floor(far), out, L, Rr, off);
     // colours grow out from the middle, so that a texture is stretched least
     const mid = (W >> 1) - (floor(far) >> 1);
     let last = -10;
@@ -347,6 +454,42 @@
       } else out[x] = out[Rr[x]];
     }
   }
+  function fill(W, far, out, L, Rr, off) {
+    // The second way to colour a row. Two tied places are a whole number of steps apart, but the depth
+    // asked for a little more or less: that little moves the texture, so a round thing has no terraces.
+    // out[x] = column + far * n. What comes into view beside something near is new: it is taken from another row (n),
+    // or it would match the wall next to it and the eyes would find things that are not there. The other row is after
+    // W. A. Steer, Stereograms: technical description. Keeping what rounding left over is our own way to do without his finer grid.
+    const mid = (W >> 1) - (far >> 1),
+      put = (n, c) => n * far + min(mod(c, far), far - 0.002);
+    for (const way of [1, -1]) {
+      const T = way > 0 ? L : Rr,
+        end = way > 0 ? W : -1,
+        has = x => T[x] != x && (way < 0 || T[x] >= mid),
+        tied = x => {
+          const v = out[T[x]],
+            n = floor(v / far);
+          return put(n, v - n * far + (way > 0 ? off[x] : -off[T[x]]));
+        };
+      for (let x = way > 0 ? mid : mid - 1; x != end; ) {
+        if (has(x)) {
+          out[x] = tied(x);
+          x += way;
+          continue;
+        }
+        let e = x;
+        while (e != end && !has(e)) e += way;
+        const long = abs(e - x),
+          a = x == mid ? NaN : out[x - way],
+          gap = e == end ? NaN : way * (tied(e) - a);
+        if (long < 3 && gap > 0 && gap < long + 2)
+          // a surface that leans away: the texture is only stretched
+          for (let i = 1; x != e; x += way, i++) out[x] = a + (way * gap * i) / (long + 1);
+        else
+          for (const g = floor((x - mid) / far); x != e; x += way) out[x] = put(g < 0 ? -2 * g - 1 : 2 * g, x - mid);
+      }
+    }
+  }
   function solve(depth, box, o) {
     // -> { W, H, u: for every place the column of the texture, far, glow, near }
     const k = o.k, // places to a unit
@@ -355,7 +498,9 @@
       far = max(8, round(o.repeat * k)),
       eye = 2 * far,
       N = o.two ? 2 * W : W, // with two pictures each row holds both, side by side
-      u = new Uint16Array(N * H),
+      u = new (o.fine && !o.two ? Float32Array : Uint16Array)(N * H),
+      part = o.fine && o.two ? new Float32Array(N * H) : null, // what rounding left over, for the right eye
+      off = o.fine && !o.two ? new Float32Array(W) : null,
       e = max(1, round(far * 0.025)),
       glow = o.light ? new Float32Array(N * H) : null,
       near = o.warm ? new Float32Array(N * H) : null,
@@ -384,8 +529,8 @@
     for (let j = 0; j < H; j++) {
       if (j % 64 == 0) o.progress?.(j / H);
       const z = glow ? get(j) : row(j);
-      if (o.two) pairRow(z, W, far, o.deep, u.subarray(j * N, j * N + N), a, W - a, T[1]);
-      else weaveRow(z, W, eye, u.subarray(j * W, j * W + W), L, R, j, o.cross);
+      if (o.two) pairRow(z, W, far, o.deep, u.subarray(j * N, j * N + N), a, W - a, T[1], part?.subarray(j * N + W - a, j * N + 2 * W - a));
+      else weaveRow(z, W, eye, u.subarray(j * W, j * W + W), L, R, j, o.cross, off);
       if (glow) {
         // light from above on the left. Both eyes must see it alike, so it is shared out along every chain of ties
         const up = get(j - e),
@@ -407,7 +552,7 @@
       }
     }
     // two pictures need no repeat: the texture is as wide as one of them
-    return { W: N, H, u, far: o.two ? W : far, step: far, k, glow, near };
+    return { W: N, H, u, far: o.two ? W : far, step: far, k, glow, near, part };
   }
   function share([want, a, an, b, bn], W, L, R, hold, out, o) {
     // the smoothest value along each chain: one sweep each way (after weaveRow in KilledByAPixel/stereogram, MIT)
@@ -447,6 +592,9 @@
     ['stitch', 'Cross stitch', 'Two diagonal stitches make a cross. Which one looks as if it passes over the other?'],
     ['orbit', 'Eclipses', 'Slide one disc across another to leave a crescent. Look for the direction of the slide.'],
     ['quilt', 'Patchwork', 'A square splits into four smaller squares. Their diagonals turn to form a pinwheel.'],
+    ['fire', 'Fire', 'One flame, drawn in rows that overlap like roof tiles. Smooth noise pulls every tip its own way.'],
+    ['marble', 'Marble', 'Straight stripes, pushed aside by smooth noise. Push harder and the stripes turn into veins.'],
+    ['pebbles', 'Pebbles', 'Each stone is the ground nearest to its own seed. The bands count the steps to the next stone.'],
   ];
   function stickerStrip(kind, far, s, seed, n) {
     // Stagger adjacent rows, but wrap cell addresses so the seam stays invisible.
@@ -494,7 +642,84 @@
       return face;
     };
   }
+  // Smooth noise after K. Perlin, Improving noise, 2002: a slope at every corner, blended. It comes round again after m cells
+  const noise = (x, y, m, seed) => {
+      const i = floor(x),
+        j = floor(y),
+        f = x - i,
+        g = y - j,
+        ease = t => t * t * t * (t * (6 * t - 15) + 10),
+        dot = (a, b) => {
+          const h = TAU * hash(mod(i + a, m), j + b, seed);
+          return cos(h) * (f - a) + sin(h) * (g - b);
+        },
+        u = ease(f),
+        top = dot(0, 0) * (1 - u) + dot(1, 0) * u;
+      return top + ease(g) * (dot(0, 1) * (1 - u) + dot(1, 1) * u - top);
+    },
+    cloud = (x, y, m, seed) => noise(x, y, m, seed) + noise(2 * x, 2 * y, 2 * m, seed + 1) / 2 + noise(4 * x, 4 * y, 4 * m, seed + 2) / 4;
+  function natural(kind, far, s, seed, n) {
+    // fire, marble and pebbles: lengths in cells, a whole number of them to a repeat
+    const m = max(2, round(far / (s * { fire: 6, marble: 6.5, pebbles: 5.5 }[kind]))),
+      scale = m / far,
+      ink = (h, k = 0) => (1 + ((floor(h * (n - 1)) + k) % max(1, n - 1))) % n;
+    if (kind == 'marble')
+      return (u, j) => {
+        const x = (u + 0.5) * scale,
+          y = (j + 0.5) * scale,
+          a = 2 * x + 0.7 * y + 2.1 * cloud(x, y, m, seed),
+          i = floor(a),
+          v = a - i,
+          h = hash(mod(i, 2 * m), 7, seed); // every stripe has a colour and a width of its own
+        // thin veins run beside the broad ones
+        return v < 0.3 + 0.35 * h ? ink(h) : v > 0.72 && v < 0.84 ? ink(h, 1) : v > 0.92 ? ink(h, 2) : 0;
+      };
+    if (kind == 'pebbles')
+      return (u, j) => {
+        const x = (u + 0.5) * scale,
+          y = (j + 0.5) * scale;
+        let first = 9,
+          second = 9,
+          h = 0;
+        for (let b = floor(y) - 1; b <= floor(y) + 1; b++)
+          for (let a = floor(x) - 1; a <= floor(x) + 1; a++) {
+            const q = mod(a, m),
+              d = hypot(x - a - 0.15 - 0.7 * hash(q, b, seed), y - b - 0.15 - 0.7 * hash(q, b, seed + 1));
+            if (d < first) {
+              second = first;
+              first = d;
+              h = hash(q, b, seed + 2);
+            } else second = min(second, d);
+          }
+        const e = second - first;
+        if (e < 0.1) return 0;
+        const band = floor((e - 0.1) / (0.13 + 0.12 * h));
+        return ink(h, band % 2 ? 1 + floor(h * 7) % 2 : 0);
+      };
+    return (u, j) => {
+      const x = (u + 0.5) * scale,
+        y = (j + 0.5) * scale * 1.5, // rows stand closer than flames
+        push = 0.55 * noise(x, y * 0.6, m, seed + 3);
+      for (let b = floor(y) + 2; b >= floor(y) - 1; b--) {
+        // the row in front hides the one behind
+        const t = x + (b % 2 ? 0.5 : 0),
+          a = floor(t),
+          h = hash(mod(a, m), b, seed),
+          up = (b + 0.35 - y) / (1.75 + 0.6 * h); // 0 at the foot, 1 at the tip
+        if (up < -0.2 || up > 1) continue;
+        const X = abs(t - a - 0.5 + push * up * 1.3 - 0.16 * sin(up * 4 + h * TAU) * up),
+          wide = 0.56 * sqrt(max(0, 1 - up)) * (1 - 0.35 * up),
+          v = X / max(wide, 1e-6);
+        if (v < 1) {
+          const heat = v + 0.55 * max(0, up);
+          return heat < 0.42 ? ink(h, 2) : heat < 0.82 ? ink(h, 1) : v > 0.88 ? 0 : ink(h);
+        }
+      }
+      return 0;
+    };
+  }
   function patterned(kind, far, s, seed, n) {
+    if (/^(fire|marble|pebbles)$/.test(kind)) return natural(kind, far, s, seed, n);
     if (STICKERS.some(([id]) => id === kind)) return stickerStrip(kind, far, s, seed, n);
     const size = kind === 'glass' ? 2.7 : kind === 'stitch' ? 2.2 : 4.25,
       m = max(3, round(far / (s * size))),
@@ -816,6 +1041,7 @@
       ['bowl', 'Sunk in'],
       ['thing', 'A solid thing'],
       ['photo', 'A picture in relief'],
+      ['blobs', 'Soft blobs'],
     ],
     knobs: [
       { k: 'deep', label: 'Depth', a: 0.1, b: 1, step: 0.01, d: 0.7 },
@@ -831,6 +1057,10 @@
         { k: 'big', label: 'Size', a: 0.4, b: 1.4, step: 0.01, d: 0.95 },
         { k: 'about', label: 'Turn', a: -180, b: 180, step: 1, d: 0, unit: '°' },
         { k: 'nod', label: 'Nod', a: -90, b: 90, step: 1, d: 0, unit: '°' },
+      ],
+      blobs: [
+        { k: 'many', label: 'Blobs', a: 1, b: 12, step: 1, d: 6 },
+        { k: 'big', label: 'Size', a: 0.4, b: 1.4, step: 0.01, d: 1 },
       ],
       photo: [
         {
@@ -933,12 +1163,16 @@
           ['breathe', 'It rises and sinks'],
           ['waves', 'Waves run behind'],
           ['drift', 'The pattern drifts'],
+          ['float', 'They float'],
         ],
         // no button that would do nothing
         can: (q, v) => v == 'still' || idea.moves({ ...q, p: { ...q.p, move: v } }),
         shown: true,
       },
       { k: 'inv', label: 'Inside out', ck: 1, d: false },
+      { k: 'at', label: 'Where the blobs are', text: 220, d: '', shown: true, when: () => false },
+      // not a control: which way a row is coloured. A drawing saved before there were two keeps the first
+      { k: 'fine', label: 'Depth without steps', ck: 1, d: true, was: false, shown: true, when: () => false },
       {
         k: 'see',
         label: 'Show it as',
@@ -956,7 +1190,7 @@
     ],
     // The controls under a heading each. A knob that is not named here goes into More.
     sections: q => [
-      ['What is hidden', ['thing', 'big', 'about', 'nod', 'channel', 'soft', 'steps']],
+      ['What is hidden', ['thing', 'many', 'big', 'about', 'nod', 'channel', 'soft', 'steps']],
       // on a flat background fading does the same as less depth
       ['Near and far', ['deep', 'back', ...(q.p.alpha != 1 || (q.p.back != 'flat' && hasBackdrop(q)) ? ['alpha'] : [])]],
       ['How to look', ['see', 'cross', 'help']],
@@ -969,41 +1203,39 @@
       const h = half(q, R, box);
       return h.both(scene(q, h.R, h.one, t, idea.album, n));
     },
-    grip: q => (q.k == 'thing' ? 'Drag to turn what is hidden.' : ''),
-    drag: (q, p, dx, dy) => ({
-      about: mod(p.about + dx * 0.4 + 180, 360) - 180,
-      nod: clamp(p.nod + dy * 0.4, -90, 90),
-    }),
+    grip: q => (q.k == 'thing' ? 'Drag to turn what is hidden.' : q.k == 'blobs' ? 'Drag a blob into another.' : ''),
+    drag(q, p, dx, dy, at, R) {
+      if (q.k == 'blobs') {
+        const see = eyes(q),
+          box = sheetBox(q, R, see),
+          h = see == 'pair' ? half(q, R, box) : { one: box, R },
+          c = (box[0] + box[2]) / 2,
+          w = (box[2] - box[0]) / 4;
+        return moved(q, p, dx, dy, see == 'pair' ? [at[0] + (at[0] < c ? w : -w), at[1]] : at, h.R, h.one);
+      }
+      return {
+        about: mod(p.about + dx * 0.4 + 180, 360) - 180,
+        nod: clamp(p.nod + dy * 0.4, -90, 90),
+      };
+    },
     moves: q =>
       q.p.move == 'turn'
         ? q.k == 'thing'
         : q.p.move == 'waves'
           ? /^(rings|waves|sea|dunes|cushions|petals)$/.test(q.p.back) && hasBackdrop(q)
+          : q.p.move == 'float'
+          ? q.k == 'blobs'
           : q.p.move == 'drift'
             ? q.p.tex != 'pic' || eyes(q) == 'one'
             : q.p.move != 'still',
     gen(q, R, look) {
       const p = q.p,
-        b = R.box,
-        mx = R.page ? 0 : max(70, (b[2] - b[0]) * 0.2),
-        my = R.page ? 0 : max(46, (b[3] - b[1]) * 0.12),
         pic = p.tex == 'pic' && idea.album && idea.album.get(q.texture || q.img),
         // the worker has no picture, only its proportions
         see = eyes(q),
         two = see != 'one',
         aspect = !two && p.tex == 'pic' && p.layout === 'once' && (pic ? pic.canvas.width / pic.canvas.height : look?.aspect),
-        box = R.page
-          ? aspect
-            ? fitted(b, aspect)
-            : b
-          : (() => {
-              // never taller than wide by much, and room for one repeat beside the shape
-              const w = max(b[2] - b[0] + 2 * mx, (b[3] - b[1] + 2 * my) * 0.9),
-                h = max(b[3] - b[1] + 2 * my, w * 0.5),
-                c = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2],
-                e = see == 'pair' ? w : w / 2;
-              return [c[0] - e, c[1] - h / 2, c[0] + e, c[1] + h / 2];
-            })(),
+        box = sheetBox(q, R, see, aspect),
         wide = box[2] - box[0],
         t = (look && look.t) || 0,
         // The worker already sampled the relief and its guide contours.
@@ -1031,6 +1263,7 @@
           repeat: two ? (in2.one[2] - in2.one[0]) / 8 : wide / p.rep,
           deep: p.deep,
           cross: p.cross && see != 'glasses',
+          fine: p.fine,
           light: p.light,
           warm: see == 'glasses' ? 0 : p.warm,
           k: ((look && look.fine) || (look && look.quick ? 760 : 1680)) / max(wide, box[3] - box[1]),
@@ -1039,21 +1272,28 @@
       const pixels = pal => {
           S = S || solve(depth || first(), in2.one, o);
           if (look?.solveOnly) return S;
-          const { W, H, u, far, k } = S,
+          const { W, H, u, far, k, part } = S,
             D = new Uint8ClampedArray(4 * W * H),
             ink = pal.map(c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16)));
           const canvas_ = !pic && /^(mini|txt|cloth)$/.test(p.tex) && typeof document != 'undefined',
+            lift = max(3, round(S.step * 0.31)), // how many rows away the next new piece is taken
             off = pic && two ? 0 : round(slide * far);
           if (pic && p.layout === 'once' && !two) {
-            engraved(D, pic, S, off, p.grain, q.seed);
+            engraved(D, pic, S.u instanceof Uint16Array ? S : { ...S, u: Uint16Array.from(S.u, v => v % far) }, off, p.grain, q.seed);
           } else if (pic || canvas_) {
             const I = pic && two ? covering(pic, far, H, pal[0]) : pic ? strips(pic, far, H, pal, q.seed, k, p.grain) : sheetStrip(q, R, far, H, k, pal, q.seed);
             for (let i = 0, j = 0; j < H; j++)
               for (let x = 0; x < W; x++, i++) {
-                const e = 4 * (mod(j, I.height) * far + (((pic ? settled(u, i, W) : u[i]) + off) % far));
-                D[4 * i] = I.data[e];
-                D[4 * i + 1] = I.data[e + 1];
-                D[4 * i + 2] = I.data[e + 2];
+                const own = pic ? settled(u, i, W) : u[i],
+                  v = part ? clamp(own + part[i], 0, far - 1) : own,
+                  c = floor(v),
+                  m = v - c,
+                  at = 4 * mod(j + floor(c / far) * lift, I.height) * far,
+                  e = at + 4 * ((c + off) % far),
+                  g = m ? at + 4 * ((c + 1 + off) % far) : e;
+                D[4 * i] = I.data[e] + m * (I.data[g] - I.data[e]);
+                D[4 * i + 1] = I.data[e + 1] + m * (I.data[g + 1] - I.data[e + 1]);
+                D[4 * i + 2] = I.data[e + 2] + m * (I.data[g + 2] - I.data[e + 2]);
                 D[4 * i + 3] = 255;
               }
           } else {
@@ -1064,17 +1304,27 @@
                 grain: p.grain,
                 seed: q.seed,
               }),
-              row = new Uint8Array(far);
-            for (let i = 0, j = 0; j < H; j++) {
-              for (let x = 0; x < far; x++) row[x] = f(x % wide_, j);
+              rows = [], // the row itself, and those from which new pieces come
+              made = [];
+            for (let i = 0, j = 0; j < H; j++)
               for (let x = 0; x < W; x++, i++) {
-                const c = ink[row[(u[i] + off) % far]];
-                D[4 * i] = c[0];
-                D[4 * i + 1] = c[1];
-                D[4 * i + 2] = c[2];
+                const w = part ? clamp(u[i] + part[i], 0, far - 1) : u[i],
+                  v = floor(w),
+                  m = w - v,
+                  n = floor(v / far);
+                let row = rows[n];
+                if (made[n] !== j) {
+                  made[n] = j;
+                  row = rows[n] = row || new Uint8Array(far);
+                  for (let x = 0; x < far; x++) row[x] = f(x % wide_, j + n * lift);
+                }
+                const c = ink[row[(v + off) % far]],
+                  d = m ? ink[row[(v + 1 + off) % far]] : c;
+                D[4 * i] = c[0] + m * (d[0] - c[0]);
+                D[4 * i + 1] = c[1] + m * (d[1] - c[1]);
+                D[4 * i + 2] = c[2] + m * (d[2] - c[2]);
                 D[4 * i + 3] = 255;
               }
-            }
           }
           if (S.near)
             for (let i = 0; i < W * H; i++) {
@@ -1140,8 +1390,8 @@
         risen: true,
         room: R.page && !aspect ? null : box,
         rule:
-          q.k == 'thing' || q.k == 'photo'
-            ? look?.contours || hidden(in2.both(depth), box)
+          q.k == 'thing' || q.k == 'photo' || q.k == 'blobs'
+            ? look?.contours || hidden(in2.both(depth || first()), box)
             : R.page
               ? []
               : (see == 'pair' ? [-wide / 4, wide / 4] : [0]).flatMap(e =>
@@ -1153,6 +1403,8 @@
             'Hidden',
             q.k == 'thing'
               ? idea.extra.thing[0].list.find(l => l[0] == p.thing)[1].toLowerCase()
+              : q.k == 'blobs'
+                ? p.many + ' soft blobs' + (R.page ? '' : ', melting into your shape or word')
               : q.k == 'photo'
                 ? maskMode(q)
                   ? 'opacity sets height, or brightness for opaque photos'
@@ -1276,10 +1528,13 @@
       ...(q.p.tex === 'pic' && q.p.layout === 'once'
         ? ['The painting appears once. The same engraved lines repeat, closer together where the hidden shape rises.']
         : []),
+      ...(q.k == 'blobs'
+        ? ['Every blob is a soft hill. Where two hills meet, their heights add up, so a neck grows between them before they touch.']
+        : []),
       ...TEXTURES.filter(([id]) => id === q.p.tex).map(([, , lesson]) => lesson),
       'Not everyone can see these. Show what is hidden gives it away.',
     ],
-    parts: { solve, relief, scene, MU, opaquePhoto, burin, fitted, pieces, eyes, glasses },
+    parts: { solve, relief, scene, MU, opaquePhoto, burin, fitted, pieces, eyes, glasses, blobs, strip },
   };
   const letters = t => {
     // what a reader calls one letter: in Thai a consonant keeps its vowel and its tone mark
@@ -1383,7 +1638,7 @@
   }
   // Rows are solved one by one, so a single row can jump and leave a fleck in a
   // picture. Take the middle one of five rows, as long as they belong together.
-  const five = new Uint16Array(5);
+  const five = new Float32Array(5);
   function settled(u, i, W) {
     const a = u[i],
       up = i - 2 * W,

@@ -3878,7 +3878,7 @@ ${isLong() ? '' : `<section class="knobs"><h2>Ready to use</h2><div class="files
       if (!turn.on && hypot(x, y) < 4) return;
       if (!turn.on && alive) build();
       turn.on = true;
-      Object.assign(P().p, F().drag(P(), turn.from, x / V.k, y / V.k));
+      Object.assign(P().p, F().drag(P(), turn.from, x / V.k, y / V.k, world(turn.p), R0));
       live();
       ask();
       return;
@@ -3909,7 +3909,7 @@ ${isLong() ? '' : `<section class="knobs"><h2>Ready to use</h2><div class="files
         now = P().p;
       turn = null;
       if (!on) return;
-      for (const k in from) if (now[k] !== from[k]) now[k] = round(now[k]);
+      for (const k in from) if (now[k] !== from[k] && typeof now[k] == 'number') now[k] = round(now[k]);
       change();
       return;
     }
