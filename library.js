@@ -674,7 +674,7 @@
     hot = () => (CO.apart(S.col.gr, '#ff5a3c') > 0.3 ? '#ff5a3c' : look.light ? '#0b4a54' : '#ffe08a');
   function paint(time) {
     asked = 0;
-    if (!open_ || !W || active) return;
+    if (!open_ || !W || (active && !splash)) return; // rings run while the new picture is made
     // Only skip in-between frames. Loop phase uses elapsed time, and
     // resize, stop and the settled image always paint immediately.
     if (previewInterval && time != null && (alive || walk || grow < 1) && !typing) {
@@ -717,7 +717,9 @@
       c.drawImage(preview.c, 0, 0);
     } else picture(c, w, h, V.k * d, V.x * d, V.y * d, { u: grow, bg: sheet, n: 'screen' });
     const lit = A.by[P().f].relief;
-    if (lit && pics.length && (turn?.on || (ui.rule && ui.step == 'pattern'))) {
+    if (splash && !active && performance.now() - splash > 1300) splash = 0;
+    if (splash) ask();
+    if (lit && pics.length && (turn?.on || splash || (ui.rule && ui.step == 'pattern'))) {
       c.setTransform(V.k * d, 0, 0, V.k * d, V.x * d, V.y * d);
       const b = pics[S.b && ui.part == 'b' ? 1 : 0].R.box;
       c.drawImage(answer(lit, b), b[0], b[1], b[2] - b[0], b[3] - b[1]);
@@ -780,13 +782,14 @@
   function answer(lit, b) {
     // what a stereogram hides, as if it stood there in the light: coarse while it moves
     const t = alive ? ((performance.now() - alive.t0) / 1000 / pace()) % 1 : 0,
-      n = alive || turn?.on ? 150 : 340,
+      n = alive || turn?.on || splash ? 150 : 340,
+      fell = splash ? clamp((performance.now() - splash) / 1300, 0, 1) : 1,
       q = P(),
-      key = JSON.stringify([q, b, t, n, S.shape]);
+      key = JSON.stringify([q, b, t, n, fell, S.shape]);
     if (told?.key != key) {
       const k = (1.4 * n) / max(b[2] - b[0], b[3] - b[1]),
         c = canvas(round((b[2] - b[0]) * k), round((b[3] - b[1]) * k));
-      told = { key, c: drawRelief(lit(q, layout().parts[S.b && ui.part == 'b' ? 1 : 0].R, b, t, n), c, 0, b) };
+      told = { key, c: drawRelief(lit(q, layout().parts[S.b && ui.part == 'b' ? 1 : 0].R, b, t, n, fell), c, 0, b) };
     }
     return told.c;
   }
@@ -3786,6 +3789,7 @@ ${isLong() ? '' : `<section class="knobs"><h2>Ready to use</h2><div class="files
   let pinch = null,
     drag = null,
     turn = null, // a thing in space follows the hand: { p, from, on }
+    splash = 0, // when a drop fell into the water: its rings are shown for a moment
     shove = null;
   const gripOf = () => (!ui.tool && !isLong() && F().grip?.(P())) || '',
     unturn = () => {
@@ -3905,10 +3909,14 @@ ${isLong() ? '' : `<section class="knobs"><h2>Ready to use</h2><div class="files
     }
     drag = null;
     if (turn) {
-      const { on, from } = turn,
+      const { on, from, p } = turn,
         now = P().p;
       turn = null;
-      if (!on) return;
+      if (F().tap?.(P())) {
+        if (!on) Object.assign(now, F().drag(P(), from, 0, 0, world(p), R0));
+        if (!calm) splash = performance.now();
+        ask();
+      } else if (!on) return;
       for (const k in from) if (now[k] !== from[k] && typeof now[k] == 'number') now[k] = round(now[k]);
       change();
       return;
@@ -4577,6 +4585,7 @@ ${isLong() ? '' : `<section class="knobs"><h2>Ready to use</h2><div class="files
     grow = 1;
     fingers.clear();
     cropPointer = pinch = drag = turn = stroke = shove = null;
+    splash = 0;
     returnTo = o.returnTo || null;
     opening++;
     fitting++;

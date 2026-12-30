@@ -162,6 +162,68 @@
       return v <= RIM ? 0 : sqrt(1 - Math.exp(-2.2 * (v - RIM)));
     };
   }
+  /* ---------- a pond that can be touched ---------- */
+  // the rings of 'waves', more of them round every drop, and all of them running outward. splash: 0..1, the last drop has just fallen
+  function pond(q, R, box, turn, splash, n) {
+    const p = q.p,
+      half = min(box[2] - box[0], box[3] - box[1]) / 2,
+      m = [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2],
+      b = R.box,
+      c = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2],
+      r0 = min(b[2] - b[0], b[3] - b[1]) * 0.36,
+      w = max(26, (b[2] - b[0]) / 10),
+      long = R.page ? (2 * r0) / p.steps : (TAU * w) / (0.6 * p.steps), // from ring to ring
+      L = drops(q, R, box).map(v => [m[0] + v[0] * half, m[1] + v[1] * half]),
+      soft = v => (L.length ? Math.tanh(1.2 * v) : v),
+      e = R.step,
+      // a region knows its distances only near by. Farther out the way to that place is added, or the rings would break off in a frame
+      away = (x, y) => {
+        const u = clamp(x, R.x0 + e, R.x0 + (R.w - 3) * e),
+          v = clamp(y, R.y0 + e, R.y0 + (R.h - 3) * e);
+        return R.d(u, v) - hypot(x - u, y - v);
+      };
+    // the rings of the drops are smooth: they are worked out on a net and read between its knots
+    const g = (2 * half) / n,
+      nw = ceil((box[2] - box[0]) / g) + 2,
+      net = new Float32Array(L.length ? nw * (ceil((box[3] - box[1]) / g) + 2) : 0);
+    L.forEach((a, i) => {
+      const falls = splash < 1 && i == L.length - 1;
+      for (let e = 0; e < net.length; e++) {
+        const r = hypot(box[0] + (e % nw) * g - a[0], box[1] + floor(e / nw) * g - a[1]) / long;
+        if (r > 4.5) continue; // nothing is left of it here
+        const t = falls ? clamp(7 * splash - r, 0, 1) : 1;
+        net[e] -= (falls ? 2 - splash : 1) * t * t * (3 - 2 * t) * cos(TAU * (r - (falls ? 3 * splash : 0)) - turn) * Math.exp(-0.3 * r * r);
+      }
+    });
+    return (x, y) => {
+      const d = R.page ? 0 : away(x, y);
+      if (d > 0) return 1;
+      const o = hypot(x - c[0], y - c[1]) / r0;
+      let v = R.page ? cos(o * p.steps * PI - turn) * Math.exp(-0.35 * o * o) : cos((-d / w) * p.steps * 0.6 - turn);
+      if (L.length) {
+        const u = clamp((x - box[0]) / g, 0, nw - 1.001),
+          t = clamp((y - box[1]) / g, 0, net.length / nw - 1.001),
+          i = floor(u),
+          k = floor(t) * nw + i,
+          a = u - i,
+          b = t - floor(t);
+        // a drop is louder than the rings that were there
+        v = 0.4 * v + (net[k] * (1 - a) + net[k + 1] * a) * (1 - b) + (net[k + nw] * (1 - a) + net[k + nw + 1] * a) * b;
+      }
+      return R.page ? 0.5 + 0.5 * soft(v) : 0.32 + 0.3 * soft(v);
+    };
+  }
+  const drops = (q, R, box) => (q.p.drops ? blobs({ ...q, p: { ...q.p, many: q.p.drops, big: 1 } }, R, box) : []),
+    DROPS = 5;
+  function dropped(q, p, dx, dy, at, R, box) {
+    // one more, where the hand is; the oldest makes room
+    const h = min(box[2] - box[0], box[3] - box[1]) / 2,
+      x = clamp((at[0] + dx - (box[0] + box[2]) / 2) / h, (box[0] - box[2]) / 2 / h, (box[2] - box[0]) / 2 / h),
+      y = clamp((at[1] + dy - (box[1] + box[3]) / 2) / h, (box[1] - box[3]) / 2 / h, (box[3] - box[1]) / 2 / h),
+      L = [...drops({ ...q, p }, R, box), [x, y]].slice(-DROPS);
+    return { drops: L.length, at: placed(q, L) };
+  }
+  const placed = (q, L) => q.seed + '|' + L.map(b => b[0].toFixed(3) + ',' + b[1].toFixed(3)).join(' ');
   // a hand on the picture takes the blob that is nearest to where it came down
   function moved(q, p, dx, dy, at, R, box) {
     const h = min(box[2] - box[0], box[3] - box[1]) / 2,
@@ -172,14 +234,14 @@
       b = L.reduce((a, b) => (far(b) < far(a) ? b : a));
     b[0] = clamp(b[0] + dx / h, (box[0] - box[2]) / 2 / h, (box[2] - box[0]) / 2 / h);
     b[1] = clamp(b[1] + dy / h, (box[1] - box[3]) / 2 / h, (box[3] - box[1]) / 2 / h);
-    return { at: q.seed + '|' + L.map(b => b[0].toFixed(3) + ',' + b[1].toFixed(3)).join(' ') };
+    return { at: placed(q, L) };
   }
   const maskMode = q => q.k === 'photo' && q.p.channel === 'alpha';
   const hasBackdrop = q => !/^(waves|bowl)$/.test(q.k);
   // A normal opaque photograph has no silhouette. Use its lightness in the
   // same fitted frame, keeping the selected backdrop and fade.
   const opaquePhoto = I => I.F[3].every(a => a === 1) && I.F[0].some(l => l !== I.F[0][0]);
-  function scene(q, R, box, t, album, n = 340) {
+  function scene(q, R, box, t, album, n = 340, splash = 1) {
     // everything that can be hidden, as one function of the place
     const p = q.p,
       turn = t * TAU,
@@ -251,6 +313,7 @@
         };
       } else f = (x, y) => 0.5 + 0.5 * sin((x - m[0]) / 60) * cos((y - m[1]) / 60);
     } else if (q.k == 'blobs') f = melted(q, R, box, p.move == 'float' ? turn : 0);
+    else if (q.k == 'waves' && (p.whole || p.drops || p.move == 'run')) f = pond(q, R, box, p.move == 'run' ? 2 * turn : 0, splash, n);
     else f = relief(q.k, R, p);
     let z = f;
     if (!hasBackdrop(q) && p.alpha !== 1) z = (x, y) => (p.alpha ?? 1) * f(x,y);
@@ -596,7 +659,39 @@
     ['marble', 'Marble', 'Straight stripes, pushed aside by smooth noise. Push harder and the stripes turn into veins.'],
     ['pebbles', 'Pebbles', 'Each stone is the ground nearest to its own seed. The bands count the steps to the next stone.'],
   ];
-  function stickerStrip(kind, far, s, seed, n) {
+  // one sticker about its own middle, a cell wide -> number of a colour, or -1 beside it
+  function sticker(kind, x, y, col, row, seed, n) {
+    const tilt = (hash(col, row, seed) - 0.5) * 0.5,
+      mood = hash(col, row, seed + 1),
+      X = x + y * tilt,
+      Y = y - x * tilt,
+      a = abs(X),
+      face = (1 + floor(hash(col, row, seed + 2) * (n - 1))) % n,
+      cheek = n > 2 ? 1 + (face % (n - 1)) : 0;
+    let inside, eye = -0.02;
+    if (kind === 'kittens') {
+      inside = X * X + 1.55 * (Y - 0.04) ** 2 < 0.154 ||
+        (a < 0.33 && Y < 0 && Y > -0.43 + abs(a - 0.28) * 1.45);
+    } else if (kind === 'ghosts') {
+      inside = Y < 0 ? X * X + Y * Y < 0.126 : a < 0.355 && Y < 0.29 + 0.057 * cos(26 * X);
+    } else if (kind === 'frogs') {
+      eye = -0.165;
+      inside = X * X + 2.2 * (Y - 0.06) ** 2 < 0.17 || (a - 0.18) ** 2 + (Y - eye) ** 2 < 0.027;
+    } else {
+      if (Y < -0.25 && (a < 0.021 || a * a + (Y + 0.37) ** 2 < 0.004)) return cheek || face;
+      inside = max(0, a - 0.26) ** 2 + max(0, abs(Y - 0.02) - 0.155) ** 2 < 0.0144;
+    }
+    if (!inside) return -1;
+    const wink = mood < 0.33 && X > 0;
+    if (((a - 0.17) / (wink ? 0.085 : 0.048)) ** 2 + ((Y - eye) / (wink ? 0.026 : 0.075)) ** 2 < 1) return 0;
+    if ((a - 0.245) ** 2 + 3 * (Y - eye - 0.095) ** 2 < 0.005) return cheek;
+    if (mood > 0.68) {
+      if (a < 0.055 && Y > 0.115 && Y < 0.21) return cheek;
+      if (X * X + (Y - 0.105) ** 2 < 0.0065) return 0;
+    } else if (a < 0.104 && abs(Y - 0.14 + 4 * a * a) < 0.023) return 0;
+    return face;
+  }
+  function stickerStrip(kind, far, s, seed, n, bare) {
     // Stagger adjacent rows, but wrap cell addresses so the seam stays invisible.
     const cells = max(1, round(far / (s * 8))),
       scale = cells / far;
@@ -604,43 +699,121 @@
       const v = (j + 0.5) * scale,
         row = floor(v),
         t = (u + 0.5) * scale + (row % 2) * 0.5,
-        col = mod(floor(t), cells),
-        tilt = (hash(col, row, seed) - 0.5) * 0.5,
-        mood = hash(col, row, seed + 1),
-        x = t - floor(t) - 0.5,
-        y = v - row - 0.5,
-        X = x + y * tilt,
-        Y = y - x * tilt,
-        a = abs(X),
-        face = (1 + floor(hash(col, row, seed + 2) * (n - 1))) % n,
-        cheek = n > 2 ? 1 + (face % (n - 1)) : 0;
-      let inside, eye = -0.02;
-      if (kind === 'kittens') {
-        inside = X * X + 1.55 * (Y - 0.04) ** 2 < 0.154 ||
-          (a < 0.33 && Y < 0 && Y > -0.43 + abs(a - 0.28) * 1.45);
-      } else if (kind === 'ghosts') {
-        inside = Y < 0 ? X * X + Y * Y < 0.126 : a < 0.355 && Y < 0.29 + 0.057 * cos(26 * X);
-      } else if (kind === 'frogs') {
-        eye = -0.165;
-        inside = X * X + 2.2 * (Y - 0.06) ** 2 < 0.17 || (a - 0.18) ** 2 + (Y - eye) ** 2 < 0.027;
-      } else {
-        if (Y < -0.25 && (a < 0.021 || a * a + (Y + 0.37) ** 2 < 0.004)) return cheek || face;
-        inside = max(0, a - 0.26) ** 2 + max(0, abs(Y - 0.02) - 0.155) ** 2 < 0.0144;
-      }
-      if (!inside) {
-        // Confetti fills the quiet gaps with small binocular landmarks.
-        const fleck = hash(mod(floor(t * 12), 12 * cells), floor(v * 12), seed + 3);
-        return fleck < 0.22 ? floor(fleck * n / 0.22) : 0;
-      }
-      const wink = mood < 0.33 && X > 0;
-      if (((a - 0.17) / (wink ? 0.085 : 0.048)) ** 2 + ((Y - eye) / (wink ? 0.026 : 0.075)) ** 2 < 1) return 0;
-      if ((a - 0.245) ** 2 + 3 * (Y - eye - 0.095) ** 2 < 0.005) return cheek;
-      if (mood > 0.68) {
-        if (a < 0.055 && Y > 0.115 && Y < 0.21) return cheek;
-        if (X * X + (Y - 0.105) ** 2 < 0.0065) return 0;
-      } else if (a < 0.104 && abs(Y - 0.14 + 4 * a * a) < 0.023) return 0;
-      return face;
+        ink = bare ? -1 : sticker(kind, t - floor(t) - 0.5, v - row - 0.5, mod(floor(t), cells), row, seed, n);
+      if (ink >= 0) return ink;
+      // Confetti fills the quiet gaps with small binocular landmarks.
+      const fleck = hash(mod(floor(t * 12), 12 * cells), floor(v * 12), seed + 3);
+      return fleck < 0.22 ? floor(fleck * n / 0.22) : 0;
     };
+  }
+  /* ---------- stickers that are never cut: each stands whole, and only the way to its twin tells the depth ---------- */
+  // After an idea by S. Pakin (pictures that are repeated without being bent). z: depths along the middle of the row
+  // -> [[x, who, depth]] from left to right, none nearer to the next than `gap`
+  function row_(z, W, far, cross, many, gap, shift) {
+    const sep = d => ((1 - MU * d) * 2 * far) / (2 - MU * d),
+      deep = x => z[clamp(floor(x), 0, W - 1)],
+      ask = x => sep(cross ? 1 - deep(x) : deep(x)),
+      lo = floor(sep(1)),
+      twin = (x, way) => {
+        // the place where both eyes meet on the surface; the nearest surface wins. At an edge there may be none
+        for (let i = 0; i <= far - lo; i++) {
+          const s = cross ? far - i : lo + i;
+          if (abs(ask(x + (way * s) / 2) - s) <= 0.75) return x + way * ask(x + (way * s) / 2);
+        }
+        return NaN;
+      },
+      mid = (W >> 1) - (far >> 1),
+      first = twin(mid, 1) - mid || ask(mid + far / 2),
+      start = Array.from({ length: many }, (_, i) => [mid + mod((i + shift) / many, 1) * first, i, 0]).sort((a, b) => a[0] - b[0]),
+      all = [];
+    for (const way of [1, -1]) {
+      const L = way > 0 ? start.slice() : start.slice().reverse(),
+        fresh = x => [x, 100 + mod(round((x - mid) / gap), 9999), deep(x)],
+        out = x => (way > 0 ? x > W + far : x < -far);
+      for (let q = 0; q < 2000; q++) {
+        const last = L[L.length - 1];
+        if (out(last[0])) break;
+        if (q >= L.length) {
+          L.push(fresh(last[0] + way * gap * 1.2)); // no twin found a place: begin again
+          continue;
+        }
+        const x = twin(L[q][0], way),
+          room = way * (x - last[0]);
+        if (!(room > -far)) continue; // seen by one eye only
+        const d = deep((x + L[q][0]) / 2);
+        if (room < gap) {
+          // two want the same place: the nearer one has it, and the other stands behind it
+          if (d > last[2] && L.length - 1 > q && L.length > many && way * (x - L[L.length - 2][0]) >= gap) L[L.length - 1] = [x, L[q][1], d];
+          continue;
+        }
+        const n = floor(room / (gap * 1.15)) - 1;
+        for (let i = 1; i <= n; i++) L.push(fresh(last[0] + (way * room * i) / (n + 1)));
+        L.push([x, L[q][1], d]);
+      }
+      all.push(...(way > 0 ? L : L.slice(many)));
+    }
+    return all.sort((a, b) => a[0] - b[0]);
+  }
+  // A photo and a wall of bricks hold things that are smaller than a sticker: there the old ones follow the surface,
+  // or it would be lost (measured in tools/check-stereo-depth.mjs: 76 of 100 places right on bricks, not 94)
+  const inOnePiece = q =>
+    q.p.whole && q.k != 'photo' && !(hasBackdrop(q) && q.p.back == 'wall') && STICKERS.some(([id]) => id === q.p.tex);
+  function whole(D, S, ink, depth, box, o) {
+    const { k, H, step: far } = S,
+      W = o.two ? S.W / 2 : S.W,
+      n = min(5, ink.length),
+      many = max(1, round(far / (o.grain * k * 8))),
+      cell = far / many,
+      least = ((1 - MU * (o.cross ? 1 : o.deep)) * 2) / (2 - MU * (o.cross ? 1 : o.deep)), // the shortest way to a twin
+      size = cell * min(1, least / 0.82),
+      gap = 0.8 * size,
+      rows = max(1, round(H / cell)),
+      z = new Float32Array(W),
+      go = d => (far * MU * d) / (2 - MU * d),
+      stamp = (from, x, y, who, row) => {
+        // four looks at every place, so that the outline is smooth
+        for (let j = max(0, floor(y - size / 2)); j <= min(H - 1, y + size / 2); j++)
+          for (let i = max(0, floor(x - size / 2)); i <= min(W - 1, x + size / 2); i++) {
+            const e = 4 * (j * S.W + from + i);
+            let r = 0, g = 0, b = 0, m = 0;
+            for (let t = 0; t < 4; t++) {
+              const c = sticker(o.kind, (i + 0.25 + 0.5 * (t & 1) - x) / size, (j + 0.25 + 0.5 * (t >> 1) - y) / size, who, row, o.seed, n);
+              if (c < 0) continue;
+              m++;
+              r += ink[c][0];
+              g += ink[c][1];
+              b += ink[c][2];
+            }
+            if (!m) continue;
+            D[e] = (r + (4 - m) * D[e]) / 4;
+            D[e + 1] = (g + (4 - m) * D[e + 1]) / 4;
+            D[e + 2] = (b + (4 - m) * D[e + 2]) / 4;
+          }
+      },
+      fits = x => x >= 0.46 * size && x <= W - 0.46 * size;
+    for (let row = 0; row < rows; row++) {
+      const y = ((row + 0.5) * H) / rows,
+        shift = (row % 2) / 2 + o.slide * many;
+      for (let i = 0; i < W; i++) z[i] = clamp(depth(box[0] + (i + 0.5) / k, box[1] + y / k) * o.deep, 0, 1);
+      if (!o.two) {
+        for (const [x, who] of row_(z, W, far, o.cross, many, gap, shift)) if (fits(x)) stamp(0, x, y, who, row);
+        continue;
+      }
+      // two pictures: every sticker once in each, the farther ones first
+      const all = max(1, round(W / cell)),
+        a = o.cross ? W : 0;
+      Array.from({ length: all }, (_, i) => {
+        const x = mod((i + 0.5 + (row % 2) / 2) / all + o.slide, 1) * W;
+        return [x, i, z[min(W - 1, floor(x))]];
+      })
+        .sort((p, q) => p[2] - q[2])
+        .forEach(([x, i, d]) => {
+          const to = x + go(o.deep) / 2 - go(d);
+          if (!fits(x) || !fits(to)) return;
+          stamp(a, x, y, i, row);
+          stamp(W - a, to, y, i, row);
+        });
+    }
   }
   // Smooth noise after K. Perlin, Improving noise, 2002: a slope at every corner, blended. It comes round again after m cells
   const noise = (x, y, m, seed) => {
@@ -718,9 +891,9 @@
       return 0;
     };
   }
-  function patterned(kind, far, s, seed, n) {
+  function patterned(kind, far, s, seed, n, bare) {
     if (/^(fire|marble|pebbles)$/.test(kind)) return natural(kind, far, s, seed, n);
-    if (STICKERS.some(([id]) => id === kind)) return stickerStrip(kind, far, s, seed, n);
+    if (STICKERS.some(([id]) => id === kind)) return stickerStrip(kind, far, s, seed, n, bare);
     const size = kind === 'glass' ? 2.7 : kind === 'stitch' ? 2.2 : 4.25,
       m = max(3, round(far / (s * size))),
       scale = m / far,
@@ -815,7 +988,7 @@
       cols = max(3, round(far / s)),
       cw = far / cols,
       pick = (a, b, t = 0) => floor(hash(a, b, o.seed + t) * n);
-    if (TEXTURES.some(([id]) => id === kind)) return patterned(kind, far, o.grain * k, o.seed, n);
+    if (TEXTURES.some(([id]) => id === kind)) return patterned(kind, far, o.grain * k, o.seed, n, o.bare);
     if (kind == 'dots')
       return (u, j) => {
         const a = floor(u / cw),
@@ -1051,7 +1224,10 @@
     ],
     extra: {
       steps: [{ k: 'steps', label: 'Steps', a: 2, b: 8, step: 1, d: 4 }],
-      waves: [{ k: 'steps', label: 'Waves', a: 2, b: 8, step: 1, d: 4 }],
+      waves: [
+        { k: 'steps', label: 'Waves', a: 2, b: 8, step: 1, d: 4 },
+        { k: 'drops', label: 'Drops', a: 0, b: DROPS, step: 1, d: 0 },
+      ],
       thing: [
         { k: 'thing', label: 'Which', list: [...SO.LIST, ['file', 'Your own model']], d: 'duck' },
         { k: 'big', label: 'Size', a: 0.4, b: 1.4, step: 0.01, d: 0.95 },
@@ -1164,6 +1340,7 @@
           ['waves', 'Waves run behind'],
           ['drift', 'The pattern drifts'],
           ['float', 'They float'],
+          ['run', 'Rings run out'],
         ],
         // no button that would do nothing
         can: (q, v) => v == 'still' || idea.moves({ ...q, p: { ...q.p, move: v } }),
@@ -1171,7 +1348,9 @@
       },
       { k: 'inv', label: 'Inside out', ck: 1, d: false },
       { k: 'at', label: 'Where the blobs are', text: 220, d: '', shown: true, when: () => false },
-      // not a control: which way a row is coloured. A drawing saved before there were two keeps the first
+      // not controls: which way stickers are laid (and rings go on far from a shape), and a row is coloured.
+      // A drawing saved before there were two ways keeps the first
+      { k: 'whole', label: 'Stickers in one piece', ck: 1, d: true, was: false, shown: true, when: () => false },
       { k: 'fine', label: 'Depth without steps', ck: 1, d: true, was: false, shown: true, when: () => false },
       {
         k: 'see',
@@ -1190,7 +1369,7 @@
     ],
     // The controls under a heading each. A knob that is not named here goes into More.
     sections: q => [
-      ['What is hidden', ['thing', 'many', 'big', 'about', 'nod', 'channel', 'soft', 'steps']],
+      ['What is hidden', ['thing', 'many', 'big', 'about', 'nod', 'channel', 'soft', 'steps', 'drops']],
       // on a flat background fading does the same as less depth
       ['Near and far', ['deep', 'back', ...(q.p.alpha != 1 || (q.p.back != 'flat' && hasBackdrop(q)) ? ['alpha'] : [])]],
       ['How to look', ['see', 'cross', 'help']],
@@ -1198,20 +1377,21 @@
       ['Movement', ['move']],
     ],
     // the bare depths, for the light that shows what is hidden
-    relief(q, R, box, t, n) {
-      if (eyes(q) != 'pair') return scene(q, R, box, t, idea.album, n);
+    relief(q, R, box, t, n, splash) {
+      if (eyes(q) != 'pair') return scene(q, R, box, t, idea.album, n, splash);
       const h = half(q, R, box);
-      return h.both(scene(q, h.R, h.one, t, idea.album, n));
+      return h.both(scene(q, h.R, h.one, t, idea.album, n, splash));
     },
-    grip: q => (q.k == 'thing' ? 'Drag to turn what is hidden.' : q.k == 'blobs' ? 'Drag a blob into another.' : ''),
+    grip: q => ({ thing: 'Drag to turn what is hidden.', blobs: 'Drag a blob into another.', waves: 'Tap the water.' })[q.k] || '',
+    tap: q => q.k == 'waves', // a tap does what a drag of no length does
     drag(q, p, dx, dy, at, R) {
-      if (q.k == 'blobs') {
+      if (q.k == 'blobs' || q.k == 'waves') {
         const see = eyes(q),
           box = sheetBox(q, R, see),
           h = see == 'pair' ? half(q, R, box) : { one: box, R },
           c = (box[0] + box[2]) / 2,
           w = (box[2] - box[0]) / 4;
-        return moved(q, p, dx, dy, see == 'pair' ? [at[0] + (at[0] < c ? w : -w), at[1]] : at, h.R, h.one);
+        return (q.k == 'waves' ? dropped : moved)(q, p, dx, dy, see == 'pair' ? [at[0] + (at[0] < c ? w : -w), at[1]] : at, h.R, h.one);
       }
       return {
         about: mod(p.about + dx * 0.4 + 180, 360) - 180,
@@ -1223,6 +1403,8 @@
         ? q.k == 'thing'
         : q.p.move == 'waves'
           ? /^(rings|waves|sea|dunes|cushions|petals)$/.test(q.p.back) && hasBackdrop(q)
+          : q.p.move == 'run'
+          ? q.k == 'waves'
           : q.p.move == 'float'
           ? q.k == 'blobs'
           : q.p.move == 'drift'
@@ -1298,11 +1480,13 @@
               }
           } else {
             // wood has few lines to a repeat, so two pictures keep the repeat
-            const wide_ = two && p.tex == 'grain' ? S.step : far,
+            const apart = inOnePiece(q),
+              wide_ = two && p.tex == 'grain' ? S.step : far,
               f = strip(p.tex == 'mini' ? 'balls' : p.tex, wide_, H, k, {
                 colours: min(5, ink.length),
                 grain: p.grain,
                 seed: q.seed,
+                bare: apart,
               }),
               rows = [], // the row itself, and those from which new pieces come
               made = [];
@@ -1325,6 +1509,8 @@
                 D[4 * i + 2] = c[2] + m * (d[2] - c[2]);
                 D[4 * i + 3] = 255;
               }
+            if (apart)
+              whole(D, S, ink, depth || first(), in2.one, { kind: p.tex, two, slide, cross: o.cross, deep: p.deep, grain: p.grain, seed: q.seed });
           }
           if (S.near)
             for (let i = 0; i < W * H; i++) {
@@ -1531,10 +1717,14 @@
       ...(q.k == 'blobs'
         ? ['Every blob is a soft hill. Where two hills meet, their heights add up, so a neck grows between them before they touch.']
         : []),
+      ...(q.k == 'waves' && q.p.drops ? ['Every drop sends out rings of its own. Where they cross, their heights add up.'] : []),
+      ...(inOnePiece(q)
+        ? ['No sticker is ever cut. Each stands whole, and only the way to its twin tells how near it is.']
+        : []),
       ...TEXTURES.filter(([id]) => id === q.p.tex).map(([, , lesson]) => lesson),
       'Not everyone can see these. Show what is hidden gives it away.',
     ],
-    parts: { solve, relief, scene, MU, opaquePhoto, burin, fitted, pieces, eyes, glasses, blobs, strip },
+    parts: { solve, relief, scene, MU, opaquePhoto, burin, fitted, pieces, eyes, glasses, blobs, strip, row_ },
   };
   const letters = t => {
     // what a reader calls one letter: in Thai a consonant keeps its vowel and its tone mark
